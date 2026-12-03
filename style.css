@@ -69,3 +69,54 @@ dialog[data-pf-appearance="apple"] .pf-input{border-color:transparent!important}
 .pf-theme-mini i:nth-child(2){width:70%}
 .pf-mini-apple{background:#f2f2f7;color:#007aff}
 .pf-mini-follow{background:var(--SmartThemeBlurTintColor,#ddd);color:var(--SmartThemeBodyColor,#333)}
+
+/* Flat studio chrome, with cards reserved for actual font entries. */
+dialog.pf-root[open] .pf-studio,
+dialog.pf-root[open] .pf-header,
+dialog.pf-root[open] .pf-header .pf-title,
+dialog.pf-root[open] .pf-tabs,
+dialog.pf-root[open] .pf-global-summary{
+ background:transparent!important;
+ border:0!important;
+ box-shadow:none!important;
+}
+dialog.pf-root[open] .pf-header{
+ padding:4px 2px 2px!important;
+ margin:0!important;
+ gap:6px;
+}
+dialog.pf-root[open] .pf-header .pf-title{padding:0!important;text-align:left!important}
+dialog.pf-root[open] .pf-header>.pf-btn{background:transparent!important;border:0!important;box-shadow:none!important;padding:6px 8px!important}
+dialog.pf-root[open] .pf-tabs{
+ padding:0!important;
+ gap:6px;
+ border-bottom:1px solid var(--pf-line,#8883)!important;
+ border-radius:0!important;
+}
+dialog.pf-root[open] .pf-tabs>.pf-btn{
+ position:relative;
+ background:transparent!important;
+ color:var(--pf-ink)!important;
+ border:0!important;
+ border-radius:0!important;
+ box-shadow:none!important;
+ opacity:.65;
+ padding:9px 3px 11px!important;
+}
+dialog.pf-root[open] .pf-tabs>.pf-btn.pf-primary{
+ color:var(--pf-accent)!important;
+ opacity:1;
+ font-weight:600;
+}
+dialog.pf-root[open] .pf-tabs>.pf-btn.pf-primary::after{
+ content:"";position:absolute;bottom:0;left:25%;right:25%;height:2px;
+ border-radius:2px;background:var(--pf-accent);
+}
+dialog.pf-root[open] .pf-global-summary{
+ padding:3px 2px!important;
+ margin:0!important;
+ gap:8px;
+ min-height:30px;
+}
+dialog.pf-root[open] .pf-global-summary>strong{font-weight:500!important;font-size:.95em}
+dialog.pf-root[open] .pf-global-summary>.pf-btn{padding:3px 6px!important;min-height:30px!important;background:transparent!important;border:0!important;box-shadow:none!important}
