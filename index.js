@@ -254,34 +254,40 @@ function syncEntry(){
  const appearance=document.querySelector('#pf-appearance');if(appearance)appearance.textContent='插件外观：'+(config.appearance==='apple'?'仿苹果':'跟随酒馆主题');
  const toggle=document.querySelector('#pf-enabled');if(toggle)toggle.checked=config.enabled;
 }
+const liveEntry=Symbol('purr-font-live');
+function getLive(id,host){
+ const nodes=[...document.querySelectorAll('#'+id)];
+ if(nodes.length===1&&nodes[0][liveEntry]&&host.contains(nodes[0]))return nodes[0];
+ for(const n of nodes)n.remove();
+ return null;
+}
 function initEntries(){
- const regex=document.querySelector('#regex_container');
- const target=regex?.parentElement||document.querySelector('#extensions_settings2')||document.querySelector('#extensions_settings');
- let existing=document.querySelector('#pf-settings');
- if(target&&!existing){
-  const container=el('div','purr-font-settings');container.id='pf-settings';
-  const wrapper=el('div','purr-font-settings-inner');
+ const host=document.getElementById('extensions_settings');
+ if(host&&!getLive('pf-settings',host)){
+  const box=el('div','extension_settings');box.id='pf-settings';
   const drawer=el('div','inline-drawer');const header=el('div','inline-drawer-toggle inline-drawer-header');header.append(el('b','','Purr Font · 字体管理'),el('div','inline-drawer-icon fa-solid fa-circle-chevron-down down'));
-  const content=el('div','inline-drawer-content');content.style.display='none';
+  const content=el('div','inline-drawer-content');
   const toggle=el('input');toggle.type='checkbox';toggle.id='pf-enabled';toggle.onchange=()=>{config.enabled=toggle.checked;save();};
-  const state=el('p','');state.id='pf-status';const appearance=btn('',appearanceSettings,'menu_button');appearance.id='pf-appearance';content.append(label('启用字体美化',toggle),state,appearance,btn('打开字体工作室',openStudio,'menu_button'),el('small','pf-muted','Purr Font · v0.1.4'));
-  drawer.append(header,content);wrapper.append(drawer);container.append(wrapper);existing=container;
+  const state=el('p','');state.id='pf-status';const appearance=btn('',appearanceSettings,'menu_button');appearance.id='pf-appearance';
+  content.append(label('启用字体美化',toggle),state,appearance,btn('打开字体工作室',openStudio,'menu_button'),el('small','pf-muted','Purr Font · v0.1.5'));
+  drawer.append(header,content);box.append(drawer);box[liveEntry]=true;host.prepend(box);
+  syncEntry();
  }
- if(target&&existing){
-  if(regex?.parentElement===target){if(existing.parentElement!==target||existing.nextElementSibling!==regex)target.insertBefore(existing,regex);}
-  else if(existing.parentElement!==target)target.prepend(existing);
+ const menu=document.getElementById('extensionsMenu');
+ if(menu&&!getLive('pf-menu',menu)){
+  const item=el('div','list-group-item flex-container flexGap5 interactable');item.id='pf-menu';item.tabIndex=0;
+  item.append(el('i','fa-solid fa-font'),el('span','','字体管理'));item.onclick=openStudio;item[liveEntry]=true;menu.appendChild(item);
  }
- const menu=document.querySelector('#extensionsMenu');
- if(menu&&!document.querySelector('#pf-menu')){
-  const item=el('div','list-group-item flex-container flexGap5');item.id='pf-menu';item.append(el('div','fa-solid fa-font extensionsMenuExtensionButton'),el('span','','字体管理'));item.onclick=openStudio;menu.append(item);
- }
- syncEntry();
 }
 jQuery(async()=>{
- initEntries();
- const ensureEntries=()=>initEntries();
- // Recheck on opening the native extension drawer/menu, not with a background polling loop.
- document.addEventListener('click',e=>{if(e.target instanceof Element&&e.target.closest('#extensions-settings-button>.drawer-toggle,#extensionsMenuButton')){ensureEntries();requestAnimationFrame(ensureEntries);}},true);
+ const ensureEntries=()=>{try{initEntries();}catch(e){console.warn('[Purr Font] entry mount',e);}};
+ ensureEntries();
+ document.addEventListener('click',e=>{if(e.target instanceof Element&&e.target.closest('#extensions-settings-button,#extensionsMenuButton')){ensureEntries();requestAnimationFrame(ensureEntries);}},true);
+ const ctx=globalThis.SillyTavern?.getContext?.();
+ const events=ctx?.eventTypes||{};
+ for(const key of ['APP_READY','CHAT_CHANGED','MESSAGE_RECEIVED','CHARACTER_MESSAGE_RENDERED','USER_MESSAGE_RENDERED']){
+  if(events[key])ctx.eventSource?.on(events[key],ensureEntries);
+ }
  if(!document.querySelector('#pf-settings')||!document.querySelector('#pf-menu')){
   const observer=new MutationObserver(()=>{ensureEntries();if(document.querySelector('#pf-settings')&&document.querySelector('#pf-menu'))observer.disconnect();});
   observer.observe(document.body,{childList:true,subtree:true});setTimeout(()=>observer.disconnect(),15000);
