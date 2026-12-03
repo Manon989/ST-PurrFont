@@ -120,3 +120,7 @@ dialog.pf-root[open] .pf-global-summary{
 }
 dialog.pf-root[open] .pf-global-summary>strong{font-weight:500!important;font-size:.95em}
 dialog.pf-root[open] .pf-global-summary>.pf-btn{padding:3px 6px!important;min-height:30px!important;background:transparent!important;border:0!important;box-shadow:none!important}
+
+/* Keep the native drawer visible even in themes hiding unused extension containers. */
+#rm_extensions_block #pf-settings,#rm_extensions_block #pf-settings>.purr-font-settings-inner,#rm_extensions_block #pf-settings .inline-drawer{display:block!important;visibility:visible!important;opacity:1!important;width:100%;min-width:0;box-sizing:border-box}
+#rm_extensions_block #pf-settings .inline-drawer-header{display:flex!important;visibility:visible!important;opacity:1!important;align-items:center;justify-content:space-between;cursor:pointer}
