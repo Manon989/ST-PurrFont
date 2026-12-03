@@ -39,3 +39,33 @@ dialog.pf-root::backdrop,dialog.pf-modal::backdrop{background:#0007}
 @media(max-width:600px){dialog.pf-root[open]{width:100vw!important;max-width:100vw!important;height:94dvh!important;max-height:94dvh!important;margin:auto 0 0!important;border-radius:22px 22px 0 0!important}.pf-studio{padding:12px 12px max(12px,env(safe-area-inset-bottom))}.pf-field{gap:6px}.pf-btn{padding:9px!important}}
 
 .pf-demo>.pf-preview{font-size:1em!important;padding:3px 0;min-height:0;margin:0!important;white-space:pre-wrap}.pf-demo>.pf-demo-heading{font-size:1.5em!important}.pf-demo>blockquote{border-left:3px solid var(--pf-line);padding-left:12px!important}.pf-demo>pre,.pf-demo>code{background:#8882;border-radius:8px;padding:10px!important}.pf-demo>q::before,.pf-demo>q::after{content:none!important}
+
+/* Independent studio appearance; never changes chat typography. */
+dialog[data-pf-appearance="follow"]{
+ --pf-surface:var(--SmartThemeBlurTintColor,#f2f2f7)!important;
+ --pf-ink:var(--SmartThemeBodyColor,#222)!important;
+ --pf-card:var(--SmartThemeChatTintColor,var(--SmartThemeBlurTintColor,#f5f5f7));
+ --pf-line:var(--SmartThemeBorderColor,#8884);
+ --pf-accent:var(--SmartThemeQuoteColor,#1685ff);
+}
+dialog[data-pf-appearance="follow"][open]{background:linear-gradient(var(--pf-surface),var(--pf-surface)),var(--pf-card-solid,#fff)!important}
+dialog[data-pf-appearance="follow"] .pf-btn.pf-primary{background:var(--pf-ink)!important;color:var(--pf-card-solid)!important}
+dialog[data-pf-appearance="apple"]{--pf-accent:#007aff;--pf-line:#8e8e9326}
+dialog[data-pf-appearance="apple"][data-pf-dark="true"]{--pf-accent:#0a84ff;--pf-line:#8e8e9340}
+dialog[data-pf-appearance="apple"] .pf-group,dialog[data-pf-appearance="apple"] .pf-font-card{border:0;border-radius:16px}
+dialog[data-pf-appearance="apple"] .pf-btn{border:0!important;border-radius:12px!important;background:#8e8e9319!important}
+dialog[data-pf-appearance="apple"] .pf-btn.pf-primary{background:var(--pf-accent)!important;color:white!important}
+dialog[data-pf-appearance="apple"] .pf-btn.pf-link{background:transparent!important}
+dialog[data-pf-appearance="apple"] .pf-tabs{border-radius:12px;background:#8e8e9326;padding:3px;gap:3px}
+dialog[data-pf-appearance="apple"] .pf-tabs .pf-btn{min-height:34px!important;background:transparent!important}
+dialog[data-pf-appearance="apple"] .pf-tabs .pf-primary{background:var(--pf-card-solid)!important;color:var(--pf-ink)!important;box-shadow:0 1px 4px #0002!important}
+dialog[data-pf-appearance="apple"] .pf-input{border-color:transparent!important}
+.pf-appearance-list{display:flex;flex-direction:column;gap:10px}
+.pf-btn.pf-appearance-choice{display:flex;align-items:center;gap:12px;text-align:left!important;padding:12px!important;width:100%;background:var(--pf-card)!important}
+.pf-theme-copy{display:flex;flex-direction:column;gap:5px;flex:1;min-width:0}
+.pf-theme-check{color:var(--pf-accent);width:1.2em;font-weight:bold;text-align:center;flex:none}
+.pf-theme-mini{width:54px;height:66px;flex:none;border-radius:10px;display:flex;flex-direction:column;gap:5px;padding:7px;box-sizing:border-box;justify-content:center;border:1px solid #8883}
+.pf-theme-mini i{display:block;height:8px;border-radius:4px;background:currentColor;opacity:.28}
+.pf-theme-mini i:nth-child(2){width:70%}
+.pf-mini-apple{background:#f2f2f7;color:#007aff}
+.pf-mini-follow{background:var(--SmartThemeBlurTintColor,#ddd);color:var(--SmartThemeBodyColor,#333)}
