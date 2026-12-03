@@ -113,6 +113,7 @@ export async function registerFont(f){
    const descriptors={};for(const k of ['weight','style','stretch','unicodeRange'])if(src[k])descriptors[k]=src[k];
    const face=new FontFace(fontFamily(f.id),data,descriptors);
    document.fonts.add(face);entry.faces.push(face);
+   if(src.blob)await face.loaded;
   }
  })().catch(e=>{for(const face of entry.faces)document.fonts.delete(face);if(registered.get(f.id)===entry)registered.delete(f.id);throw e;});
  return entry.promise;
