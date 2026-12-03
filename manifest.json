@@ -1,0 +1,11 @@
+{
+  "display_name": "Purr Font · 字体管理",
+  "loading_order": 110,
+  "requires": [],
+  "optional": [],
+  "js": "index.js",
+  "css": "style.css",
+  "author": "Manon989",
+  "version": "0.1.0",
+  "homePage": "https://github.com/Manon989/ST-PurrFont"
+}
