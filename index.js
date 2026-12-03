@@ -172,7 +172,9 @@ function library(body){
  const list=el('div','pf-cards');
  const multiBtn=btn(multi?'退出多选':'多选',()=>{multi=!multi;marked.clear();refresh();},'pf-link');
  const controls=row(btn('本地导入',importLocal),btn('在线导入',importOnline));controls.classList.add('pf-imports');
- body.append(group('',row(el('span','pf-muted','当前全局字体'),el('strong','',globalName()),btn('停用',()=>{config.global='';save();refresh();},'pf-link'))),controls,search,row(sorter,multiBtn));
+ const globalRow=row(el('span','pf-muted','全局字体'),el('strong','',globalName()));globalRow.classList.add('pf-global-summary');
+ if(find(config.global))globalRow.append(btn('停用',()=>{config.global='';save();refresh();},'pf-link'));
+ body.append(globalRow,controls,search,row(sorter,multiBtn));
  if(multi)body.append(row(btn('全选搜索结果',()=>{for(const f of filtered())marked.add(f.id);drawList();}),btn('删除所选',async()=>{if(!marked.size||!await ask('永久删除选中的 '+marked.size+' 款字体？'))return;for(const id of [...marked]){try{await removeFont(id);fonts=fonts.filter(f=>f.id!==id);if(config.global===id)config.global='';for(const z in config.local)if(config.local[z]===id)delete config.local[z];marked.delete(id);}catch(e){info(e.message,'error');}}save();refresh();},'pf-danger')));
  body.append(list);
  function filtered(){return fonts.filter(f=>f.name.toLowerCase().includes(query.toLowerCase())).sort((a,b)=>sort==='name'?a.name.localeCompare(b.name,'zh'):sort==='favorite'?(Number(!!b.favorite)-Number(!!a.favorite)||b.created-a.created):b.created-a.created);}
@@ -259,7 +261,7 @@ function initEntries(){
   const drawer=el('div','inline-drawer');const header=el('div','inline-drawer-toggle inline-drawer-header');header.append(el('b','','Purr Font · 字体管理'),el('div','inline-drawer-icon fa-solid fa-circle-chevron-down down'));
   const content=el('div','inline-drawer-content');content.style.display='none';
   const toggle=el('input');toggle.type='checkbox';toggle.id='pf-enabled';toggle.onchange=()=>{config.enabled=toggle.checked;save();};
-  const state=el('p','');state.id='pf-status';const appearance=btn('',appearanceSettings,'menu_button');appearance.id='pf-appearance';content.append(label('启用字体美化',toggle),state,appearance,btn('打开字体工作室',openStudio,'menu_button'),el('small','pf-muted','Purr Font · v0.1.1'));
+  const state=el('p','');state.id='pf-status';const appearance=btn('',appearanceSettings,'menu_button');appearance.id='pf-appearance';content.append(label('启用字体美化',toggle),state,appearance,btn('打开字体工作室',openStudio,'menu_button'),el('small','pf-muted','Purr Font · v0.1.2'));
   drawer.append(header,content);container.append(drawer);target.append(container);
  }
  const menu=document.querySelector('#extensionsMenu');
