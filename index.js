@@ -255,14 +255,21 @@ function syncEntry(){
  const toggle=document.querySelector('#pf-enabled');if(toggle)toggle.checked=config.enabled;
 }
 function initEntries(){
- const target=document.querySelector('#extensions_settings');
- if(target&&!document.querySelector('#pf-settings')){
-  const container=el('div','extension_container');container.id='pf-settings';
+ const regex=document.querySelector('#regex_container');
+ const target=regex?.parentElement||document.querySelector('#extensions_settings2')||document.querySelector('#extensions_settings');
+ let existing=document.querySelector('#pf-settings');
+ if(target&&!existing){
+  const container=el('div','purr-font-settings');container.id='pf-settings';
+  const wrapper=el('div','purr-font-settings-inner');
   const drawer=el('div','inline-drawer');const header=el('div','inline-drawer-toggle inline-drawer-header');header.append(el('b','','Purr Font · 字体管理'),el('div','inline-drawer-icon fa-solid fa-circle-chevron-down down'));
   const content=el('div','inline-drawer-content');content.style.display='none';
   const toggle=el('input');toggle.type='checkbox';toggle.id='pf-enabled';toggle.onchange=()=>{config.enabled=toggle.checked;save();};
-  const state=el('p','');state.id='pf-status';const appearance=btn('',appearanceSettings,'menu_button');appearance.id='pf-appearance';content.append(label('启用字体美化',toggle),state,appearance,btn('打开字体工作室',openStudio,'menu_button'),el('small','pf-muted','Purr Font · v0.1.3'));
-  drawer.append(header,content);container.append(drawer);target.prepend(container);
+  const state=el('p','');state.id='pf-status';const appearance=btn('',appearanceSettings,'menu_button');appearance.id='pf-appearance';content.append(label('启用字体美化',toggle),state,appearance,btn('打开字体工作室',openStudio,'menu_button'),el('small','pf-muted','Purr Font · v0.1.4'));
+  drawer.append(header,content);wrapper.append(drawer);container.append(wrapper);existing=container;
+ }
+ if(target&&existing){
+  if(regex?.parentElement===target){if(existing.parentElement!==target||existing.nextElementSibling!==regex)target.insertBefore(existing,regex);}
+  else if(existing.parentElement!==target)target.prepend(existing);
  }
  const menu=document.querySelector('#extensionsMenu');
  if(menu&&!document.querySelector('#pf-menu')){
@@ -272,9 +279,9 @@ function initEntries(){
 }
 jQuery(async()=>{
  initEntries();
- const ensureEntries=()=>{if(!document.querySelector('#pf-settings')||!document.querySelector('#pf-menu'))initEntries();};
+ const ensureEntries=()=>initEntries();
  // Recheck on opening the native extension drawer/menu, not with a background polling loop.
- document.addEventListener('click',e=>{if(e.target instanceof Element&&e.target.closest('#extensions-settings-button,#extensionsMenuButton'))ensureEntries();},true);
+ document.addEventListener('click',e=>{if(e.target instanceof Element&&e.target.closest('#extensions-settings-button>.drawer-toggle,#extensionsMenuButton')){ensureEntries();requestAnimationFrame(ensureEntries);}},true);
  if(!document.querySelector('#pf-settings')||!document.querySelector('#pf-menu')){
   const observer=new MutationObserver(()=>{ensureEntries();if(document.querySelector('#pf-settings')&&document.querySelector('#pf-menu'))observer.disconnect();});
   observer.observe(document.body,{childList:true,subtree:true});setTimeout(()=>observer.disconnect(),15000);
