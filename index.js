@@ -38,6 +38,7 @@ document.head.append(style);
 const find=id=>fonts.find(f=>f.id===id);
 const safeName=f=>f?.name||'跟随全局 / 原美化';
 const fontName=id=>safeName(find(id));
+const globalName=()=>find(config.global)?.name||'跟随原美化';
 const info=(message,kind='info')=>{notice=String(message);if(dialog)updateNotice();globalThis.toastr?.[kind]?.(String(message));};
 const persist=()=>{try{localStorage.setItem(KEY,JSON.stringify(config));}catch(e){info('设置保存失败：'+e.message,'error');}};
 const activeIds=()=>new Set(config.enabled?[config.global,...Object.values(config.local)].filter(id=>find(id)):[]);
@@ -90,9 +91,12 @@ function status(f){const names=zones.filter(([id])=>config.local[id]===f.id).map
 function refresh(){if(dialog)render();}
 function setGlobal(id){config.global=config.global===id?'':id;save();refresh();}
 function closePreview(){previewObserver?.disconnect();previewObserver=null;previewIds.clear();releaseFonts(activeIds());}
-function closeStudio(){if(!dialog)return;closePreview();dialog.remove();dialog=null;void apply();}
+function closeStudio(){if(!dialog)return;closePreview();if(dialog.open)dialog.close();dialog.remove();dialog=null;void apply();}
+function palette(d){
+ const probe=el('span');probe.style.color=getComputedStyle(document.body).getPropertyValue('--SmartThemeBodyColor').trim()||getComputedStyle(document.body).color;document.body.append(probe);const rgb=getComputedStyle(probe).color.match(/[\d.]+/g)?.map(Number)||[0,0,0];probe.remove();const dark=(rgb[0]*.299+rgb[1]*.587+rgb[2]*.114)>145;d.style.setProperty('--pf-surface',dark?'#252527':'#f5f5f7');d.style.setProperty('--pf-ink',dark?'#f3f3f5':'#252527');d.style.setProperty('--pf-card-solid',dark?'#333336':'#fff');
+}
 function createModal(title,build){
- const d=el('dialog','pf-modal');d.setAttribute('aria-label',title);const panel=el('section','pf-modal-panel');panel.append(row(el('h3','pf-title',title),btn('关闭',()=>d.close(),'pf-link')));d.append(panel);document.body.append(d);
+ const d=el('dialog','pf-modal');palette(d);d.setAttribute('aria-label',title);const panel=el('section','pf-modal-panel');panel.append(row(el('h3','pf-title',title),btn('关闭',()=>d.close(),'pf-link')));d.append(panel);document.body.append(d);
  d.addEventListener('close',()=>d.remove(),{once:true});build(panel,d);d.showModal();return d;
 }
 function ask(message,title='确认操作'){
@@ -118,7 +122,7 @@ async function deleteFont(f){
 }
 function fontActions(f){createModal(f.name,(p,d)=>{p.append(btn('重命名',()=>{d.close();rename(f);}),btn(f.favorite?'取消收藏':'收藏字体',async()=>{try{const next={...f,favorite:!f.favorite};await putFont(next);fonts=fonts.map(x=>x.id===f.id?next:x);d.close();refresh();}catch(e){info(e.message,'error');}}),btn('停用此字体',()=>{if(config.global===f.id)config.global='';for(const id in config.local)if(config.local[id]===f.id)delete config.local[id];save();d.close();refresh();}),btn('删除字体',()=>{d.close();void deleteFont(f);},'pf-danger'));});}
 function importLocal(){
- const i=el('input');i.type='file';i.multiple=true;i.accept='.ttf,.otf,.woff,.woff2,.ttc';i.style.display='none';document.body.append(i);
+ const i=el('input');i.type='file';i.multiple=true;i.accept='.ttf,.otf,.woff,.woff2,.ttc';i.style.display='none';(dialog||document.body).append(i);
  i.addEventListener('cancel',()=>i.remove(),{once:true});i.addEventListener('change',async()=>{const files=[...i.files];i.remove();if(busy)return;busy=true;let ok=0,errors=[];try{for(const file of files){try{fonts.push(await localFont(file));ok++;}catch(e){errors.push(file.name+'：'+e.message);}}info('已导入 '+ok+' 款'+(errors.length?'；'+errors.join('；'):'') ,errors.length?'warning':'success');refresh();}finally{busy=false;}});i.click();
 }
 function importOnline(){
@@ -131,7 +135,7 @@ function importOnline(){
  });
 }
 function previewFont(node,f){
- if(!previewObserver){previewObserver=new IntersectionObserver(entries=>{for(const item of entries){if(!item.isIntersecting)continue;const id=item.target.dataset.font;const found=find(id);if(!found)continue;previewObserver?.unobserve(item.target);previewIds.add(id);registerFont(found).then(()=>{if(item.target.isConnected)item.target.style.setProperty('font-family','"'+fontFamily(id)+'",sans-serif','important');}).catch(()=>{if(item.target.isConnected)item.target.textContent='字体加载失败 · '+found.name;});}},{root:dialog.querySelector('.pf-scroll')});}
+ if(!previewObserver){previewObserver=new IntersectionObserver(entries=>{for(const item of entries){if(!item.isIntersecting||!item.target.isConnected)continue;const id=item.target.dataset.font;const found=find(id);if(!found)continue;previewObserver?.unobserve(item.target);previewIds.add(id);registerFont(found).then(()=>{if(item.target.isConnected)item.target.style.setProperty('font-family','"'+fontFamily(id)+'",sans-serif','important');}).catch(()=>{if(item.target.isConnected)item.target.textContent='字体加载失败 · '+found.name;});}},{root:dialog.querySelector('.pf-scroll')});}
  node.dataset.font=f.id;previewObserver.observe(node);
 }
 let multi=false,marked=new Set();
@@ -141,7 +145,7 @@ function library(body){
  const list=el('div','pf-cards');
  const multiBtn=btn(multi?'退出多选':'多选',()=>{multi=!multi;marked.clear();refresh();},'pf-link');
  const controls=row(btn('本地导入',importLocal),btn('在线导入',importOnline));controls.classList.add('pf-imports');
- body.append(group('',row(el('span','pf-muted','当前全局字体'),el('strong','',fontName(config.global)),btn('停用',()=>{config.global='';save();refresh();},'pf-link'))),controls,search,row(sorter,multiBtn));
+ body.append(group('',row(el('span','pf-muted','当前全局字体'),el('strong','',globalName()),btn('停用',()=>{config.global='';save();refresh();},'pf-link'))),controls,search,row(sorter,multiBtn));
  if(multi)body.append(row(btn('全选搜索结果',()=>{for(const f of filtered())marked.add(f.id);drawList();}),btn('删除所选',async()=>{if(!marked.size||!await ask('永久删除选中的 '+marked.size+' 款字体？'))return;for(const id of [...marked]){try{await removeFont(id);fonts=fonts.filter(f=>f.id!==id);if(config.global===id)config.global='';for(const z in config.local)if(config.local[z]===id)delete config.local[z];marked.delete(id);}catch(e){info(e.message,'error');}}save();refresh();},'pf-danger')));
  body.append(list);
  function filtered(){return fonts.filter(f=>f.name.toLowerCase().includes(query.toLowerCase())).sort((a,b)=>sort==='name'?a.name.localeCompare(b.name,'zh'):sort==='favorite'?(Number(!!b.favorite)-Number(!!a.favorite)||b.created-a.created):b.created-a.created);}
@@ -175,6 +179,28 @@ function typography(body){
  const sample=el('div','pf-preview',config.sample);const f=find(config.local[selectedZone]||config.global);if(f){previewIds.add(f.id);registerFont(f).then(()=>sample.style.setProperty('font-family','"'+fontFamily(f.id)+'",sans-serif','important')).catch(()=>{});}
  body.append(group('字体预览',sample,el('small','pf-muted','参数即时应用到实际聊天。')));
 }
+function demoStyle(node,ids){
+ const id=[...ids].reverse().map(z=>config.local[z]).find(x=>find(x))||config.global;
+ if(config.enabled&&find(id)){
+  previewIds.add(id);registerFont(find(id)).then(()=>{if(node.isConnected)node.style.setProperty('font-family','"'+fontFamily(id)+'",sans-serif','important');}).catch(()=>{});
+ }
+ if(config.enabled)for(const z of ids)for(const part of declarations(z).split(';')){const i=part.indexOf(':');if(i>0)node.style.setProperty(part.slice(0,i),part.slice(i+1).replace('!important',''),'important');}
+}
+function fullPreview(body){
+ const sample=input('自定义正文',config.sample);sample.onchange=()=>{config.sample=sample.value||'初雪那天，我们见面吧。 Aa 123';persist();refresh();};
+ const preview=el('section','pf-group pf-demo');
+ const add=(tag,text,ids,cls='')=>{const e=el(tag,'pf-preview '+cls,text);preview.append(e);demoStyle(e,ids);return e;};
+ add('h1','第一章 · 初雪',['body','h1'],'pf-demo-heading');
+ add('p',config.sample,['body']);
+ add('q','“今天的雪，好漂亮。”',['body','quote']);
+ add('blockquote','冬日的风，总比想象中温柔。',['body','block']);
+ add('em','他轻轻笑了笑。',['body','italic']);
+ add('strong','我们明天见。',['body','bold']);
+ add('pre','Date: 12/25\nWeather: Snow',['body','code']);
+ add('code','hello_world()',['body','inline']);
+ add('small','顾珞琛 · 02:12 · 128 tokens',['meta']);
+ body.append(label('预览文字',sample),preview,el('small','pf-muted','预览展示已设置的字体及模块属性；原美化的布局仍以实际聊天为准。'));
+}
 function schemes(body){
  body.append(btn('保存当前搭配',()=>createModal('保存搭配',(p,d)=>{const i=input('方案名称');p.append(i,btn('保存',()=>{if(!i.value.trim())return;config.schemes.push({name:i.value.trim(),global:config.global,local:{...config.local},styles:JSON.parse(JSON.stringify(config.styles))});persist();d.close();refresh();},'pf-primary'));}),'pf-primary'));
  for(const [idx,s] of config.schemes.entries())body.append(group('',row(el('strong','',s.name),btn('应用',()=>{config.global=find(s.global)?s.global:'';config.local=Object.fromEntries(Object.entries(s.local||{}).filter(([,id])=>find(id)));config.styles=JSON.parse(JSON.stringify(s.styles||{}));save();refresh();},'pf-primary'),btn('删除',async()=>{if(await ask('删除此搭配方案？')){config.schemes.splice(idx,1);persist();refresh();}},'pf-danger'))));
@@ -184,18 +210,18 @@ function render(){
  if(!dialog)return;
  closePreview();dialog.replaceChildren();
  const panel=el('section','pf-studio');const top=row(el('h2','pf-title','字体管理'),btn('关闭',closeStudio,'pf-link'));top.classList.add('pf-header');
- const tabs=row(...[['library','字体库'],['type','排版设置'],['schemes','搭配方案']].map(([id,n])=>btn(n,()=>{tab=id;refresh();},tab===id?'pf-primary':'')));tabs.classList.add('pf-tabs');
+ const tabs=row(...[['library','字体库'],['type','排版'],['preview','预览'],['schemes','方案']].map(([id,n])=>btn(n,()=>{tab=id;refresh();},tab===id?'pf-primary':'')));tabs.classList.add('pf-tabs');
  const scroll=el('div','pf-scroll');const note=el('p','pf-notice pf-muted',notice);
  const sample=input('自定义预览文字',config.sample);sample.onchange=()=>{config.sample=sample.value||'初雪那天，我们见面吧。 Aa 123';persist();refresh();};
  panel.append(top,tabs,scroll);dialog.append(panel);scroll.append(note);
  if(tab==='library'){scroll.append(label('预览文字',sample));library(scroll);}
- else if(tab==='type')typography(scroll);else schemes(scroll);
+ else if(tab==='type')typography(scroll);else if(tab==='preview')fullPreview(scroll);else schemes(scroll);
 }
 function openStudio(){
- if(dialog)return;dialog=el('dialog','pf-root');dialog.setAttribute('aria-label','Purr Font 字体管理');document.body.append(dialog);dialog.addEventListener('cancel',e=>{e.preventDefault();closeStudio();});render();dialog.showModal();
+ if(dialog)return;dialog=el('dialog','pf-root');palette(dialog);dialog.setAttribute('aria-label','Purr Font 字体管理');document.body.append(dialog);dialog.addEventListener('cancel',e=>{e.preventDefault();closeStudio();});render();dialog.showModal();
 }
 function syncEntry(){
- const status=document.querySelector('#pf-status');if(status)status.textContent='全局：'+fontName(config.global)+' · 局部 '+Object.keys(config.local).length+' 项';
+ const status=document.querySelector('#pf-status');if(status)status.textContent='全局：'+globalName()+' · 局部 '+Object.keys(config.local).length+' 项';
  const toggle=document.querySelector('#pf-enabled');if(toggle)toggle.checked=config.enabled;
 }
 function initEntries(){
@@ -214,4 +240,4 @@ function initEntries(){
  }
  syncEntry();
 }
-jQuery(async()=>{try{fonts=await readFonts();}catch(e){info('字体库读取失败：'+e.message,'error');}initEntries();await apply();});
+jQuery(async()=>{try{fonts=await readFonts();}catch(e){info('字体库读取失败：'+e.message,'error');}initEntries();await apply();if(!document.querySelector('#pf-menu')){const observer=new MutationObserver(()=>{if(document.querySelector('#extensionsMenu')){observer.disconnect();initEntries();}});observer.observe(document.body,{childList:true,subtree:true});setTimeout(()=>observer.disconnect(),15000);}});
