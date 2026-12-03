@@ -30,7 +30,7 @@ const zones=[
  ['buttons','按钮与选项','button,select,option,.menu_button']
 ];
 const KEY='purrFont.settings.v1';
-let config={enabled:true,global:'',local:{},styles:{},schemes:[],sample:'初雪那天，我们见面吧。 Aa 123'};
+let config={appearance:'follow',enabled:true,global:'',local:{},styles:{},schemes:[],sample:'初雪那天，我们见面吧。 Aa 123'};
 try{const v=JSON.parse(localStorage.getItem(KEY)||'null');if(v&&typeof v==='object')config={...config,...v,local:v.local||{},styles:v.styles||{},schemes:Array.isArray(v.schemes)?v.schemes:[]};}catch{}
 let fonts=[],dialog=null,tab='library',query='',sort='new',selectedZone='body',notice='',busy=false,previewObserver=null,previewIds=new Set();
 const style=document.createElement('style');style.id='purr-font-generated';
@@ -93,8 +93,35 @@ function setGlobal(id){config.global=config.global===id?'':id;save();refresh();}
 function closePreview(){previewObserver?.disconnect();previewObserver=null;previewIds.clear();releaseFonts(activeIds());}
 function closeStudio(){if(!dialog)return;closePreview();if(dialog.open)dialog.close();dialog.remove();dialog=null;void apply();}
 function palette(d){
- const probe=el('span');probe.style.color=getComputedStyle(document.body).getPropertyValue('--SmartThemeBodyColor').trim()||getComputedStyle(document.body).color;document.body.append(probe);const rgb=getComputedStyle(probe).color.match(/[\d.]+/g)?.map(Number)||[0,0,0];probe.remove();const dark=(rgb[0]*.299+rgb[1]*.587+rgb[2]*.114)>145;d.style.setProperty('--pf-surface',dark?'#252527':'#f5f5f7');d.style.setProperty('--pf-ink',dark?'#f3f3f5':'#252527');d.style.setProperty('--pf-card-solid',dark?'#333336':'#fff');
+ const probe=el('span');probe.style.color=getComputedStyle(document.body).getPropertyValue('--SmartThemeBodyColor').trim()||getComputedStyle(document.body).color;document.body.append(probe);const rgb=getComputedStyle(probe).color.match(/[\d.]+/g)?.map(Number)||[0,0,0];probe.remove();
+ const followDark=(rgb[0]*.299+rgb[1]*.587+rgb[2]*.114)>145;
+ const apple=config.appearance==='apple';
+ const dark=apple?window.matchMedia('(prefers-color-scheme: dark)').matches:followDark;
+ d.dataset.pfAppearance=apple?'apple':'follow';
+ d.dataset.pfDark=dark?'true':'false';
+ d.style.setProperty('--pf-surface',dark?'#1c1c1e':'#f2f2f7');
+ d.style.setProperty('--pf-ink',dark?'#f5f5f7':'#1c1c1e');
+ d.style.setProperty('--pf-card-solid',dark?'#2c2c2e':'#fff');
 }
+function appearanceSettings(){
+ createModal('插件外观',(panel,d)=>{
+  panel.append(el('p','pf-muted','仅调整字体工作室的界面，不改变聊天字体或酒馆美化。'));
+  const choices=el('div','pf-appearance-list');
+  const items=[['apple','仿苹果','iOS 圆角分组、蓝色强调色，自动适配系统深浅色'],['follow','跟随酒馆主题','继承当前美化的文字、背景及边框配色']];
+  function update(){
+   for(const item of choices.children){const active=item.dataset.mode===(config.appearance==='apple'?'apple':'follow');item.setAttribute('aria-pressed',String(active));item.querySelector('.pf-theme-check').textContent=active?'✓':'';}
+  }
+  for(const [mode,title,desc] of items){
+   const b=btn('',()=>{config.appearance=mode;persist();document.querySelectorAll('dialog.pf-root,dialog.pf-modal').forEach(palette);update();syncEntry();},'pf-appearance-choice');
+   b.dataset.mode=mode;
+   const sample=el('span','pf-theme-mini '+(mode==='apple'?'pf-mini-apple':'pf-mini-follow'));sample.append(el('i'),el('i'),el('i'));
+   const text=el('span','pf-theme-copy');text.append(el('strong','',title),el('small','pf-muted',desc));
+   b.append(sample,text,el('span','pf-theme-check'));choices.append(b);
+  }
+  panel.append(choices,btn('完成',()=>d.close(),'pf-primary'));update();
+ });
+}
+
 function createModal(title,build){
  const d=el('dialog','pf-modal');palette(d);d.setAttribute('aria-label',title);const panel=el('section','pf-modal-panel');panel.append(row(el('h3','pf-title',title),btn('关闭',()=>d.close(),'pf-link')));d.append(panel);document.body.append(d);
  d.addEventListener('close',()=>d.remove(),{once:true});build(panel,d);d.showModal();return d;
@@ -209,7 +236,7 @@ function schemes(body){
 function render(){
  if(!dialog)return;
  closePreview();dialog.replaceChildren();
- const panel=el('section','pf-studio');const top=row(el('h2','pf-title','字体管理'),btn('关闭',closeStudio,'pf-link'));top.classList.add('pf-header');
+ const panel=el('section','pf-studio');const top=row(el('h2','pf-title','字体管理'),btn('外观',appearanceSettings,'pf-link'),btn('关闭',closeStudio,'pf-link'));top.classList.add('pf-header');
  const tabs=row(...[['library','字体库'],['type','排版'],['preview','预览'],['schemes','方案']].map(([id,n])=>btn(n,()=>{tab=id;refresh();},tab===id?'pf-primary':'')));tabs.classList.add('pf-tabs');
  const scroll=el('div','pf-scroll');const note=el('p','pf-notice pf-muted',notice);
  const sample=input('自定义预览文字',config.sample);sample.onchange=()=>{config.sample=sample.value||'初雪那天，我们见面吧。 Aa 123';persist();refresh();};
@@ -222,6 +249,7 @@ function openStudio(){
 }
 function syncEntry(){
  const status=document.querySelector('#pf-status');if(status)status.textContent='全局：'+globalName()+' · 局部 '+Object.keys(config.local).length+' 项';
+ const appearance=document.querySelector('#pf-appearance');if(appearance)appearance.textContent='插件外观：'+(config.appearance==='apple'?'仿苹果':'跟随酒馆主题');
  const toggle=document.querySelector('#pf-enabled');if(toggle)toggle.checked=config.enabled;
 }
 function initEntries(){
@@ -231,7 +259,7 @@ function initEntries(){
   const drawer=el('div','inline-drawer');const header=el('div','inline-drawer-toggle inline-drawer-header');header.append(el('b','','Purr Font · 字体管理'),el('div','inline-drawer-icon fa-solid fa-circle-chevron-down down'));
   const content=el('div','inline-drawer-content');content.style.display='none';
   const toggle=el('input');toggle.type='checkbox';toggle.id='pf-enabled';toggle.onchange=()=>{config.enabled=toggle.checked;save();};
-  const state=el('p','');state.id='pf-status';content.append(label('启用字体美化',toggle),state,btn('打开字体工作室',openStudio,'menu_button'),el('small','pf-muted','Purr Font · v0.1.0'));
+  const state=el('p','');state.id='pf-status';const appearance=btn('',appearanceSettings,'menu_button');appearance.id='pf-appearance';content.append(label('启用字体美化',toggle),state,appearance,btn('打开字体工作室',openStudio,'menu_button'),el('small','pf-muted','Purr Font · v0.1.1'));
   drawer.append(header,content);container.append(drawer);target.append(container);
  }
  const menu=document.querySelector('#extensionsMenu');
