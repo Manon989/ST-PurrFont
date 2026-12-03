@@ -1,2 +1,24 @@
-# ST-PurrFont
-A typography studio for SillyTavern with custom font imports, global and per-element styling.
+# Purr Font
+
+SillyTavern 字体管理与排版工作室，面向移动端优化。
+
+## 安装
+
+在扩展管理中安装：
+
+`https://github.com/Manon989/ST-PurrFont.git`
+
+入口：扩展设置中的普通折叠栏、聊天快捷菜单中的「字体管理」。
+
+## v0.1.0
+
+- 本地批量导入 TTF、OTF、WOFF、WOFF2。
+- 在线字体直链、@font-face CSS、单条 @import 链接；仅提取字体资源，可选本地缓存。
+- 字体库搜索、排序、收藏、重命名、批量删除、自定义预览。
+- 全局字体与 27 个独立区域的字体设置；局部覆盖全局，未指定时继承。
+- 独立字号、字重、字间距、行高、颜色、倾斜设置；搭配方案与预览。
+- 本地浏览器 IndexedDB 存储字体，localStorage 存储设置。无需修改酒馆核心源码，不依赖其他扩展。
+
+## 注意
+
+本版本针对 SillyTavern 1.19.0 的页面结构开发，尚未通过真机测试。在线字体需要服务端允许跨域访问；本地缓存受浏览器存储配额及清理影响。全局规则尽量排除图标，复杂第三方主题或 iframe 可能需要额外适配。原生 q 标签覆盖酒馆识别的引号；不拆分标点及未识别的单引号。暂未实现按语言分配字体、局部强制保留原主题字体、任意正则/CSS 区域及完整字体备份。请在导入前确认字体许可。
