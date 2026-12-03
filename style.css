@@ -1,0 +1,39 @@
+
+dialog.pf-root[open],dialog.pf-modal[open]{box-sizing:border-box!important;border:0!important;border-radius:22px!important;padding:0!important;margin:auto!important;background:var(--SmartThemeBlurTintColor,#f2f2f7)!important;color:var(--SmartThemeBodyColor,#222)!important;box-shadow:0 12px 48px #0004!important;overflow:hidden!important;transform:none!important}
+dialog.pf-root[open]{width:min(94vw,760px)!important;height:min(90dvh,900px)!important;max-width:94vw!important;max-height:90dvh!important}
+dialog.pf-modal[open]{width:min(92vw,460px)!important;max-width:92vw!important;max-height:80dvh!important;overflow:auto!important}
+dialog.pf-root::backdrop,dialog.pf-modal::backdrop{background:#0007}
+.pf-root,.pf-modal{--pf-card:color-mix(in srgb,var(--SmartThemeBodyColor,#222) 5%,var(--SmartThemeBlurTintColor,#f7f7f8));--pf-line:color-mix(in srgb,currentColor 13%,transparent);--pf-accent:#1685ff;--pf-muted:color-mix(in srgb,currentColor 56%,transparent)}
+.pf-studio{height:100%;display:flex;flex-direction:column;min-height:0;padding:14px;gap:10px;box-sizing:border-box}
+.pf-header,.pf-tabs{flex:none}
+.pf-scroll{min-height:0;flex:1;overflow:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:12px;padding:2px 1px 14px}
+.pf-modal-panel{display:flex;flex-direction:column;gap:12px;padding:18px;box-sizing:border-box}
+.pf-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+.pf-row>strong,.pf-header>.pf-title{flex:1;overflow-wrap:anywhere;min-width:0}
+.pf-title{font-size:1.25em!important;line-height:1.3!important;margin:0!important;font-weight:600!important}
+.pf-subtitle{font-size:1em!important;line-height:1.4!important;margin:0!important}
+.pf-group,.pf-font-card{background:var(--pf-card);border:1px solid var(--pf-line);border-radius:16px;padding:12px;display:flex;flex-direction:column;gap:10px;min-width:0}
+.pf-cards{display:flex;flex-direction:column;gap:10px}
+.pf-preview{font-size:1.5em!important;line-height:1.5!important;font-weight:400!important;padding:12px 0;overflow-wrap:anywhere;min-height:2em}
+.pf-btn{box-sizing:border-box!important;appearance:none!important;background:var(--pf-card,transparent)!important;color:inherit!important;border:1px solid var(--pf-line,#8883)!important;border-radius:12px!important;padding:9px 12px!important;min-height:38px!important;line-height:1.35!important;cursor:pointer;box-shadow:none!important;margin:0!important;text-align:center!important}
+.pf-btn:disabled{opacity:.4;cursor:default}
+.pf-btn.pf-primary{background:var(--SmartThemeBodyColor,#222)!important;color:var(--SmartThemeBlurTintColor,#fff)!important}
+.pf-btn.pf-link{color:var(--pf-accent,#1685ff)!important;background:transparent!important;border-color:transparent!important}
+.pf-btn.pf-danger{color:#ff453a!important}
+.pf-tabs>.pf-btn,.pf-imports>.pf-btn,.pf-font-card>.pf-row:last-child>.pf-btn{flex:1;min-width:0}
+.pf-input{box-sizing:border-box!important;max-width:100%!important;min-width:0!important;width:100%!important;background:var(--pf-card,transparent)!important;color:inherit!important;border:1px solid var(--pf-line,#8883)!important;border-radius:10px!important;padding:9px!important;margin:0!important}
+.pf-row>.pf-input{flex:1;width:auto!important}
+.pf-field{display:flex;align-items:center;gap:10px;justify-content:space-between;min-width:0}
+.pf-field>span{flex:1;min-width:0}
+.pf-field>.pf-input{flex:1.4;width:auto!important}
+.pf-modal .pf-field:has(textarea){align-items:flex-start;flex-direction:column}
+.pf-modal .pf-field>textarea{width:100%!important}
+.pf-zone-list{display:flex;flex-direction:column;gap:0;max-height:52dvh;overflow:auto;overscroll-behavior:contain}
+.pf-zone{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--pf-line)}
+.pf-zone>span{flex:1;min-width:0}
+.pf-zone>small{max-width:40%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pf-muted{opacity:.65;font-size:.85em;overflow-wrap:anywhere}
+.pf-notice{margin:0!important}.pf-notice:empty{display:none}
+.pf-empty{text-align:center;padding:24px 8px;opacity:.65}
+#pf-settings .inline-drawer-content>.pf-btn{width:100%}
+@media(max-width:600px){dialog.pf-root[open]{width:100vw!important;max-width:100vw!important;height:94dvh!important;max-height:94dvh!important;margin:auto 0 0!important;border-radius:22px 22px 0 0!important}.pf-studio{padding:12px 12px max(12px,env(safe-area-inset-bottom))}.pf-field{gap:6px}.pf-btn{padding:9px!important}}
