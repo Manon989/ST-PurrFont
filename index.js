@@ -91,7 +91,7 @@ function status(f){const names=zones.filter(([id])=>config.local[id]===f.id).map
 function refresh(){if(dialog)render();}
 function setGlobal(id){config.global=config.global===id?'':id;save();refresh();}
 function closePreview(){previewObserver?.disconnect();previewObserver=null;previewIds.clear();releaseFonts(activeIds());}
-function closeStudio(){if(!dialog)return;closePreview();if(dialog.open)dialog.close();dialog.remove();dialog=null;void apply();}
+function closeStudio(){if(!dialog)return;const studio=dialog;dialog=null;localPicker?.cancel?.();closePreview();if(studio.open)studio.close();studio.remove();void apply();}
 function palette(d){
  const probe=el('span');probe.style.color=getComputedStyle(document.body).getPropertyValue('--SmartThemeBodyColor').trim()||getComputedStyle(document.body).color;document.body.append(probe);const rgb=getComputedStyle(probe).color.match(/[\d.]+/g)?.map(Number)||[0,0,0];probe.remove();
  const followDark=(rgb[0]*.299+rgb[1]*.587+rgb[2]*.114)>145;
@@ -202,6 +202,7 @@ function importLocal(){
    if(dialog===studio&&dialog){if(files.length)refresh();else updateNotice();}
   }
  }
+ token.cancel=()=>void finish([]);
  function onChange(){void finish(Array.from(i.files||[]));}
  function onCancel(){clearTimeout(cancelTimer);cancelTimer=setTimeout(()=>void finish(Array.from(i.files||[])),350);}
  i.addEventListener('change',onChange);
