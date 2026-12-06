@@ -148,70 +148,127 @@ async function deleteFont(f){
  try{await removeFont(f.id);fonts=fonts.filter(x=>x.id!==f.id);if(config.global===f.id)config.global='';for(const id in config.local)if(config.local[id]===f.id)delete config.local[id];save();refresh();info('字体已删除','success');}catch(e){info(e.message,'error');}
 }
 function fontActions(f){createModal(f.name,(p,d)=>{p.append(btn('重命名',()=>{d.close();rename(f);}),btn(f.favorite?'取消收藏':'收藏字体',async()=>{try{const next={...f,favorite:!f.favorite};await putFont(next);fonts=fonts.map(x=>x.id===f.id?next:x);d.close();refresh();}catch(e){info(e.message,'error');}}),btn('停用此字体',()=>{if(config.global===f.id)config.global='';for(const id in config.local)if(config.local[id]===f.id)delete config.local[id];save();d.close();refresh();}),btn('删除字体',()=>{d.close();void deleteFont(f);},'pf-danger'));});}
-// Native Android file pickers can dispatch a dialog cancel while selecting files.
+// ZIP font packs provide a single-file fallback for WebViews with broken multi-file callbacks.
+async function* zipFonts(file){
+ const MAX_FILE=50*1024*1024,MAX_TOTAL=150*1024*1024;
+ if(file.size>MAX_TOTAL)throw Error('ZIP 文件超过 150 MB');
+ const data=await file.arrayBuffer(),v=new DataView(data),bytes=new Uint8Array(data);
+ const u16=p=>v.getUint16(p,true),u32=p=>v.getUint32(p,true);
+ let e=-1;
+ for(let p=data.byteLength-22;p>=Math.max(0,data.byteLength-65557);p--){
+  if(u32(p)===0x06054b50&&p+22+u16(p+20)===data.byteLength){e=p;break;}
+ }
+ if(e<0)throw Error('ZIP 文件格式无效');
+ const count=u16(e+10),size=u32(e+12),offset=u32(e+16);
+ if(u16(e+4)||u16(e+6)||u16(e+8)!==count||count===65535||offset+size>e)throw Error('不支持分卷或 ZIP64 压缩包');
+ if(count>3000)throw Error('ZIP 内文件数量过多');
+ let p=offset,total=0,entries=[];
+ const decoder=new TextDecoder();
+ for(let k=0;k<count;k++){
+  if(p+46>offset+size||u32(p)!==0x02014b50)throw Error('ZIP 目录损坏');
+  const flags=u16(p+8),method=u16(p+10),crc=u32(p+16),compressed=u32(p+20),length=u32(p+24);
+  const nl=u16(p+28),xl=u16(p+30),cl=u16(p+32),local=u32(p+42),next=p+46+nl+xl+cl;
+  if(next>offset+size)throw Error('ZIP 目录越界');
+  const path=decoder.decode(bytes.subarray(p+46,p+46+nl)).replace(/\\/g,'/');
+  p=next;
+  const name=path.split('/').pop();
+  if(!name||path.startsWith('__MACOSX/')||name.startsWith('._')||!/\.(ttf|otf|woff2?|ttc)$/i.test(name))continue;
+  if(flags&1)throw Error('不支持加密字体压缩包');
+  if(![0,8].includes(method))throw Error('不支持该 ZIP 压缩算法');
+  if(length>MAX_FILE||(total+=length)>MAX_TOTAL)throw Error('解压字体超过大小限制（单款 50 MB，单包 150 MB）');
+  if(local+30>offset||u32(local)!==0x04034b50)throw Error('ZIP 文件头损坏');
+  const begin=local+30+u16(local+26)+u16(local+28);
+  if(begin+compressed>offset)throw Error('ZIP 文件数据越界');
+  entries.push({name,begin,compressed,length,method,crc});
+ }
+ if(!entries.length)throw Error('ZIP 中没有支持的字体文件');
+ const table=Array.from({length:256},(_,n)=>{for(let j=0;j<8;j++)n=n&1?0xedb88320^(n>>>1):n>>>1;return n>>>0;});
+ for(const entry of entries){
+  const {name,begin,compressed,length,method,crc}=entry;
+  const packed=bytes.subarray(begin,begin+compressed);
+  let chunks=[],n=0,checksum=0xffffffff;
+  const append=chunk=>{n+=chunk.byteLength;if(n>length)throw Error('ZIP 解压长度异常：'+name);for(const b of chunk)checksum=table[(checksum^b)&255]^(checksum>>>8);chunks.push(chunk);};
+  if(method===0)append(packed);
+  else{
+   if(typeof DecompressionStream!=='function')throw Error('当前内核不支持 ZIP 解压，请使用不压缩（存储）模式');
+   let stream;try{stream=new DecompressionStream('deflate-raw');}catch{throw Error('当前内核不支持 ZIP 解压，请使用不压缩（存储）模式');}
+   const reader=new Blob([packed]).stream().pipeThrough(stream).getReader();
+   try{for(;;){const {done,value}=await reader.read();if(done)break;append(value);}}catch(e){try{await reader.cancel();}catch{}throw e;}finally{reader.releaseLock();}
+  }
+  if(n!==length||((checksum^0xffffffff)>>>0)!==crc)throw Error('ZIP 校验失败：'+name);
+  yield new File(chunks,name,{type:'application/octet-stream'});
+ }
+}
 let localPicker=null,localPickerGuard=0;
-function protectStudio(){return !!localPicker||Date.now()<localPickerGuard;}
+function protectStudio(){return !!localPicker?.active||Date.now()<localPickerGuard;}
 function restoreStudio(studio){
  if(dialog===studio&&studio?.isConnected&&!studio.open){
   try{studio.showModal();}catch(e){console.warn('[Purr Font] restore studio',e);}
  }
 }
-function importLocal(){
- if(busy||localPicker)return;
+function importLocal(zip=false){
+ if(busy)return;
+ // Release an older empty picker only when the user deliberately retries.
+ localPicker?.cancel?.();
  const studio=dialog;
- const i=el('input');i.type='file';i.multiple=true;i.accept='.ttf,.otf,.woff,.woff2,.ttc';
+ const i=el('input');i.type='file';i.multiple=!zip;i.accept=zip?'.zip,application/zip,application/x-zip-compressed':'.ttf,.otf,.woff,.woff2,.ttc';
  i.style.cssText='position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0;pointer-events:none;';
  i.tabIndex=-1;i.setAttribute('aria-hidden','true');document.body.append(i);
- const token={};localPicker=token;busy=true;
- let settled=false,departed=false,returnTimer=0,cancelTimer=0;
- const clearTimers=()=>{clearTimeout(returnTimer);clearTimeout(cancelTimer);};
- function onDepart(){departed=true;clearTimers();}
- function onReturn(){
-  if(settled||!departed||document.hidden)return;
-  clearTimeout(returnTimer);
-  // Some WebViews omit the file-input cancel event. Allow time for the URI callback.
-  returnTimer=setTimeout(()=>{if(!document.hidden)void finish(Array.from(i.files||[]));},8000);
+ const token={active:true};localPicker=token;
+ let settled=false,departed=false,timer=0;
+ const snapshot=()=>Array.from(i.files||[]);
+ function onDepart(){departed=true;clearTimeout(timer);}
+ function checkReturn(reason){
+  if(settled)return;
+  const files=snapshot();
+  if(files.length){void finish(files);return;}
+  clearTimeout(timer);
+  // Focus/cancel can precede the native URI callback. Never dispose of the input here.
+  timer=setTimeout(()=>{
+   if(settled||document.hidden)return;
+   const late=snapshot();if(late.length){void finish(late);return;}
+   token.active=false;localPickerGuard=Date.now()+900;restoreStudio(studio);
+   notice='文件选择器尚未返回文件（'+reason+'）。可重新选择，或使用 ZIP 批量导入。';updateNotice();
+  },2500);
  }
+ function onReturn(){if(departed&&!document.hidden)checkReturn('返回页面');}
  function onVisibility(){if(document.hidden)onDepart();else onReturn();}
  function cleanup(){
-  clearTimers();
-  window.removeEventListener('blur',onDepart);
-  window.removeEventListener('focus',onReturn);
+  clearTimeout(timer);
+  window.removeEventListener('blur',onDepart);window.removeEventListener('focus',onReturn);
   document.removeEventListener('visibilitychange',onVisibility);
-  i.removeEventListener('change',onChange);
-  i.removeEventListener('cancel',onCancel);
-  i.remove();
+  i.removeEventListener('change',onChange);i.removeEventListener('cancel',onCancel);i.removeEventListener('input',onChange);i.remove();
+  if(localPicker===token)localPicker=null;
  }
  async function finish(files,error){
   if(settled)return;settled=true;cleanup();
+  if(error){info('无法打开文件选择器：'+error.message,'error');return;}
+  if(!files.length)return;
+  if(busy){info('已有导入任务，请稍后重试','warning');return;}
+  busy=true;localPickerGuard=Date.now()+900;restoreStudio(studio);
   let ok=0;const errors=[];
+  async function add(file){
+   notice='正在导入：'+file.name+'（已完成 '+ok+' 款）';updateNotice();
+   try{fonts.push(await localFont(file));ok++;}catch(e){errors.push(file.name+'：'+(e?.message||String(e)));}
+  }
   try{
-   if(error){info('无法打开文件选择器：'+error.message,'error');return;}
-   if(!files.length){notice='未选择字体，可重新导入。';return;}
-   restoreStudio(studio);
-   for(const [index,file] of files.entries()){
-    notice='正在导入 '+(index+1)+' / '+files.length+'：'+file.name;updateNotice();
-    try{fonts.push(await localFont(file));ok++;}
-    catch(e){errors.push(file.name+'：'+(e?.message||String(e)));}
+   for(const file of files){
+    if(zip){try{for await(const font of zipFonts(file))await add(font);}catch(e){errors.push(file.name+'：'+(e?.message||String(e)));}}
+    else await add(file);
    }
    info('已导入 '+ok+' 款'+(errors.length?'；'+errors.join('；'):''),errors.length?'warning':'success');
   }finally{
-   if(localPicker===token)localPicker=null;
-   busy=false;localPickerGuard=Date.now()+900;
-   restoreStudio(studio);
-   if(dialog===studio&&dialog){if(files.length)refresh();else updateNotice();}
+   busy=false;localPickerGuard=Date.now()+900;restoreStudio(studio);
+   if(dialog===studio&&dialog)refresh();
   }
  }
- token.cancel=()=>void finish([]);
- function onChange(){void finish(Array.from(i.files||[]));}
- function onCancel(){clearTimeout(cancelTimer);cancelTimer=setTimeout(()=>void finish(Array.from(i.files||[])),350);}
- i.addEventListener('change',onChange);
- i.addEventListener('cancel',onCancel);
- window.addEventListener('blur',onDepart);
- window.addEventListener('focus',onReturn);
+ token.cancel=()=>{if(!settled){settled=true;cleanup();localPickerGuard=Date.now()+900;}};
+ function onChange(){checkReturn('文件回调');}
+ function onCancel(){checkReturn('取消回调');}
+ i.addEventListener('change',onChange);i.addEventListener('input',onChange);i.addEventListener('cancel',onCancel);
+ window.addEventListener('blur',onDepart);window.addEventListener('focus',onReturn);
  document.addEventListener('visibilitychange',onVisibility);
- // Keep the launch synchronous so Android receives the original user activation.
- notice='请选择字体文件（支持多选）';updateNotice();
+ notice=zip?'请选择一个 ZIP 字体包':'请选择字体文件（支持多选）';updateNotice();
  try{i.click();}catch(e){void finish([],e);}
 }
 function importOnline(){
@@ -233,7 +290,7 @@ function library(body){
  const sorter=optionSelect([['new','最近导入'],['name','名称排序'],['favorite','收藏优先']],sort,v=>{sort=v;drawList();});
  const list=el('div','pf-cards');
  const multiBtn=btn(multi?'退出多选':'多选',()=>{multi=!multi;marked.clear();refresh();},'pf-link');
- const controls=row(btn('本地导入',importLocal),btn('在线导入',importOnline));controls.classList.add('pf-imports');
+ const controls=row(btn('本地导入',()=>importLocal(false)),btn('ZIP 导入',()=>importLocal(true)),btn('在线导入',()=>{localPicker?.cancel?.();importOnline();}));controls.classList.add('pf-imports');
  const globalRow=row(el('span','pf-muted','全局字体'),el('strong','',globalName()));globalRow.classList.add('pf-global-summary');
  if(find(config.global))globalRow.append(btn('停用',()=>{config.global='';save();refresh();},'pf-link'));
  body.append(globalRow,controls,search,row(sorter,multiBtn));
@@ -331,7 +388,7 @@ function initEntries(){
   const content=el('div','inline-drawer-content');
   const toggle=el('input');toggle.type='checkbox';toggle.id='pf-enabled';toggle.onchange=()=>{config.enabled=toggle.checked;save();};
   const state=el('p','');state.id='pf-status';const appearance=btn('',appearanceSettings,'menu_button');appearance.id='pf-appearance';
-  content.append(label('启用字体美化',toggle),state,appearance,btn('打开字体工作室',openStudio,'menu_button'),el('small','pf-muted','Purr Font · v0.1.6'));
+  content.append(label('启用字体美化',toggle),state,appearance,btn('打开字体工作室',openStudio,'menu_button'),el('small','pf-muted','Purr Font · v0.1.7'));
   drawer.append(header,content);box.append(drawer);box[liveEntry]=true;host.prepend(box);
   syncEntry();
  }
