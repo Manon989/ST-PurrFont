@@ -148,9 +148,70 @@ async function deleteFont(f){
  try{await removeFont(f.id);fonts=fonts.filter(x=>x.id!==f.id);if(config.global===f.id)config.global='';for(const id in config.local)if(config.local[id]===f.id)delete config.local[id];save();refresh();info('字体已删除','success');}catch(e){info(e.message,'error');}
 }
 function fontActions(f){createModal(f.name,(p,d)=>{p.append(btn('重命名',()=>{d.close();rename(f);}),btn(f.favorite?'取消收藏':'收藏字体',async()=>{try{const next={...f,favorite:!f.favorite};await putFont(next);fonts=fonts.map(x=>x.id===f.id?next:x);d.close();refresh();}catch(e){info(e.message,'error');}}),btn('停用此字体',()=>{if(config.global===f.id)config.global='';for(const id in config.local)if(config.local[id]===f.id)delete config.local[id];save();d.close();refresh();}),btn('删除字体',()=>{d.close();void deleteFont(f);},'pf-danger'));});}
+// Native Android file pickers can dispatch a dialog cancel while selecting files.
+let localPicker=null,localPickerGuard=0;
+function protectStudio(){return !!localPicker||Date.now()<localPickerGuard;}
+function restoreStudio(studio){
+ if(dialog===studio&&studio?.isConnected&&!studio.open){
+  try{studio.showModal();}catch(e){console.warn('[Purr Font] restore studio',e);}
+ }
+}
 function importLocal(){
- const i=el('input');i.type='file';i.multiple=true;i.accept='.ttf,.otf,.woff,.woff2,.ttc';i.style.display='none';(dialog||document.body).append(i);
- i.addEventListener('cancel',()=>i.remove(),{once:true});i.addEventListener('change',async()=>{const files=[...i.files];i.remove();if(busy)return;busy=true;let ok=0,errors=[];try{for(const file of files){try{fonts.push(await localFont(file));ok++;}catch(e){errors.push(file.name+'：'+e.message);}}info('已导入 '+ok+' 款'+(errors.length?'；'+errors.join('；'):'') ,errors.length?'warning':'success');refresh();}finally{busy=false;}});i.click();
+ if(busy||localPicker)return;
+ const studio=dialog;
+ const i=el('input');i.type='file';i.multiple=true;i.accept='.ttf,.otf,.woff,.woff2,.ttc';
+ i.style.cssText='position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0;pointer-events:none;';
+ i.tabIndex=-1;i.setAttribute('aria-hidden','true');document.body.append(i);
+ const token={};localPicker=token;busy=true;
+ let settled=false,departed=false,returnTimer=0,cancelTimer=0;
+ const clearTimers=()=>{clearTimeout(returnTimer);clearTimeout(cancelTimer);};
+ function onDepart(){departed=true;clearTimers();}
+ function onReturn(){
+  if(settled||!departed||document.hidden)return;
+  clearTimeout(returnTimer);
+  // Some WebViews omit the file-input cancel event. Allow time for the URI callback.
+  returnTimer=setTimeout(()=>{if(!document.hidden)void finish(Array.from(i.files||[]));},8000);
+ }
+ function onVisibility(){if(document.hidden)onDepart();else onReturn();}
+ function cleanup(){
+  clearTimers();
+  window.removeEventListener('blur',onDepart);
+  window.removeEventListener('focus',onReturn);
+  document.removeEventListener('visibilitychange',onVisibility);
+  i.removeEventListener('change',onChange);
+  i.removeEventListener('cancel',onCancel);
+  i.remove();
+ }
+ async function finish(files,error){
+  if(settled)return;settled=true;cleanup();
+  let ok=0;const errors=[];
+  try{
+   if(error){info('无法打开文件选择器：'+error.message,'error');return;}
+   if(!files.length){notice='未选择字体，可重新导入。';return;}
+   restoreStudio(studio);
+   for(const [index,file] of files.entries()){
+    notice='正在导入 '+(index+1)+' / '+files.length+'：'+file.name;updateNotice();
+    try{fonts.push(await localFont(file));ok++;}
+    catch(e){errors.push(file.name+'：'+(e?.message||String(e)));}
+   }
+   info('已导入 '+ok+' 款'+(errors.length?'；'+errors.join('；'):''),errors.length?'warning':'success');
+  }finally{
+   if(localPicker===token)localPicker=null;
+   busy=false;localPickerGuard=Date.now()+900;
+   restoreStudio(studio);
+   if(dialog===studio&&dialog){if(files.length)refresh();else updateNotice();}
+  }
+ }
+ function onChange(){void finish(Array.from(i.files||[]));}
+ function onCancel(){clearTimeout(cancelTimer);cancelTimer=setTimeout(()=>void finish(Array.from(i.files||[])),350);}
+ i.addEventListener('change',onChange);
+ i.addEventListener('cancel',onCancel);
+ window.addEventListener('blur',onDepart);
+ window.addEventListener('focus',onReturn);
+ document.addEventListener('visibilitychange',onVisibility);
+ // Keep the launch synchronous so Android receives the original user activation.
+ notice='请选择字体文件（支持多选）';updateNotice();
+ try{i.click();}catch(e){void finish([],e);}
 }
 function importOnline(){
  createModal('在线导入',(p,d)=>{
@@ -247,7 +308,7 @@ function render(){
  else if(tab==='type')typography(scroll);else if(tab==='preview')fullPreview(scroll);else schemes(scroll);
 }
 function openStudio(){
- if(dialog)return;dialog=el('dialog','pf-root');palette(dialog);dialog.setAttribute('aria-label','Purr Font 字体管理');document.body.append(dialog);dialog.addEventListener('cancel',e=>{e.preventDefault();closeStudio();});render();dialog.showModal();
+ if(dialog)return;dialog=el('dialog','pf-root');palette(dialog);dialog.setAttribute('aria-label','Purr Font 字体管理');document.body.append(dialog);dialog.addEventListener('cancel',e=>{e.preventDefault();if(!protectStudio())closeStudio();});const studio=dialog;studio.addEventListener('close',()=>{if(dialog===studio&&!localPicker&&protectStudio())restoreStudio(studio);});render();dialog.showModal();
 }
 function syncEntry(){
  const status=document.querySelector('#pf-status');if(status)status.textContent='全局：'+globalName()+' · 局部 '+Object.keys(config.local).length+' 项';
@@ -269,7 +330,7 @@ function initEntries(){
   const content=el('div','inline-drawer-content');
   const toggle=el('input');toggle.type='checkbox';toggle.id='pf-enabled';toggle.onchange=()=>{config.enabled=toggle.checked;save();};
   const state=el('p','');state.id='pf-status';const appearance=btn('',appearanceSettings,'menu_button');appearance.id='pf-appearance';
-  content.append(label('启用字体美化',toggle),state,appearance,btn('打开字体工作室',openStudio,'menu_button'),el('small','pf-muted','Purr Font · v0.1.5'));
+  content.append(label('启用字体美化',toggle),state,appearance,btn('打开字体工作室',openStudio,'menu_button'),el('small','pf-muted','Purr Font · v0.1.6'));
   drawer.append(header,content);box.append(drawer);box[liveEntry]=true;host.prepend(box);
   syncEntry();
  }
