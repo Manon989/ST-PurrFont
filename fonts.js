@@ -18,7 +18,9 @@ async function tx(mode,run){
 export const readFonts=()=>tx('readonly',s=>s.getAll());
 export const putFont=f=>tx('readwrite',s=>s.put(f));
 export const removeFont=id=>tx('readwrite',s=>s.delete(id));
-export const fontFamily=id=>'PurrFont_'+String(id).replace(/[^a-zA-Z0-9_]/g,'');
+// Older local and cached entries keep their original synthetic family.
+export const fontFamily=f=>f?.stylesheetFamily||'PurrFont_'+String(f?.id??f).replace(/[^a-zA-Z0-9_]/g,'');
+export const cssFamily=f=>'"'+fontFamily(f).replace(/["\\\x00-\x1f\x7f]/g,c=>'\\'+c.codePointAt(0).toString(16)+' ')+'"';
 const uuid=()=>globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+Math.random().toString(36).slice(2);
 async function format(blob){
  if(blob.size>LIMIT)throw Error('单个字体超过 50 MB');
@@ -51,73 +53,195 @@ async function get(url,max){
  return {blob:new Blob(chunks),url:res.url||url};
  }finally{clearTimeout(timeout);}
 }
-function stripQuotes(s){return s.trim().replace(/^(['"])(.*)\1$/,'$2');}
+const CSS_LIMIT=8*1024*1024;
+function uncomment(s){return s.replace(/\/\*[\s\S]*?\*\//g,'');}
+function stripQuotes(s){return s.trim().replace(/^(['"])([\s\S]*)\1$/,'$2').replace(/\\([\\"'])/g,'$1');}
+function firstFamily(s){
+ const m=s?.trim().match(/^(?:"((?:\\.|[^"])*)"|'((?:\\.|[^'])*)'|([^,;]+))/);
+ return m?stripQuotes(m[0]).trim():'';
+}
+function imports(css,base){
+ const result=[];
+ for(const m of uncomment(css).matchAll(/@import\s+(?:url\(\s*(?:"([^"]+)"|'([^']+)'|([^\s)]+))\s*\)|"([^"]+)"|'([^']+)')(?:[^;{}]*;|\s*$)/gi)){
+  result.push(safeUrl(m.slice(1).find(v=>v!==undefined),base));
+ }
+ return [...new Set(result)];
+}
+function declaredFamily(css){
+ // Read the family from the usage rule, not from an unrelated @font-face.
+ const rules=uncomment(css).replace(/@font-face\s*\{[^{}]*\}/gi,'');
+ return firstFamily(rules.match(/(?:^|[;{])\s*font-family\s*:\s*([^;}]+)/i)?.[1]?.replace(/\s*!important\s*$/i,''));
+}
 function cssFaces(css,base){
  const groups=new Map();
- for(const block of css.replace(/\/\*[\s\S]*?\*\//g,'').matchAll(/@font-face\s*\{([^{}]*)\}/gi)){
+ for(const block of uncomment(css).matchAll(/@font-face\s*\{([^{}]*)\}/gi)){
   const body=block[1];const prop=k=>body.match(new RegExp('(?:^|;)\\s*'+k+'\\s*:\\s*([^;]+)','i'))?.[1]?.trim();
-  const family=stripQuotes(prop('font-family')||'');const src=prop('src')||'';
+  const family=firstFamily(prop('font-family'));const src=prop('src')||'';
   const urls=[...src.matchAll(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s]+))\s*\)/gi)].map(m=>m[1]||m[2]||m[3]);
   if(!family||!urls.length)continue;
   let url;try{url=safeUrl(urls[0],base);}catch{continue;}
   const face={url};
   for(const [key,cssKey] of [['weight','font-weight'],['style','font-style'],['stretch','font-stretch'],['unicodeRange','unicode-range']]){
-   const val=prop(cssKey);if(val&&val.length<2000)face[key]=val;
+   const val=prop(cssKey);if(val)face[key]=val;
   }
   if(!groups.has(family))groups.set(family,[]);groups.get(family).push(face);
  }
  return groups;
 }
-export async function onlineFonts(input,name,cache=true,progress=()=>{}){
- let source=input.trim(),base=location.href,css='',direct=null;
+const styleLinks=new Map();
+function acquireStylesheet(url){
+ const existing=styleLinks.get(url);
+ if(existing){existing.refs++;return existing;}
+ const link=document.createElement('link');
+ link.rel='stylesheet';link.href=safeUrl(url);link.referrerPolicy='no-referrer';
+ const before=new Set(document.fonts);
+ const entry={link,refs:1,promise:null,abort:null};
+ entry.promise=new Promise((resolve,reject)=>{
+  const finish=error=>{clearTimeout(timer);link.onload=null;link.onerror=null;entry.abort=null;if(error)reject(error);else resolve([...new Set([...document.fonts].filter(f=>!before.has(f)).map(f=>stripQuotes(f.family)))]);};
+  const timer=setTimeout(()=>finish(Error('字体样式表加载超时')),30000);
+  entry.abort=()=>finish(Error('已取消字体样式表加载'));
+  link.onload=()=>{void document.documentElement.offsetWidth;finish();};link.onerror=()=>finish(Error('字体样式表加载失败，请检查链接或网络'));
+  document.head.append(link);
+ });
+ styleLinks.set(url,entry);
+ return entry;
+}
+function releaseStylesheet(url,entry){
+ if(--entry.refs>0)return;
+ entry.abort?.();entry.link.remove();
+ if(styleLinks.get(url)===entry)styleLinks.delete(url);
+}
+async function stylesheetFonts(url,name,wanted,progress){
+ progress('正在加载在线字体样式表…');
+ const entry=acquireStylesheet(url);
+ try{
+  const families=await entry.promise;
+  const matches=f=>f.toLowerCase()===wanted.toLowerCase();
+  const selected=wanted?families.filter(matches):families.filter(f=>!f.startsWith('PurrFont_'));
+  // Another theme may already have registered this exact family.
+  if(wanted&&!selected.length){const existing=[...document.fonts].map(f=>stripQuotes(f.family)).find(matches);if(existing)selected.push(existing);}
+  if(!selected.length)throw Error(wanted?'样式表中未找到字体族 '+wanted:'样式表中没有找到字体族，请检查链接');
+  return selected.map(f=>({id:uuid(),name:selected.length===1&&name?name:f,type:'CSS',source:'在线 · 按需加载',created:Date.now(),stylesheetUrl:url,stylesheetFamily:f,faces:[]}));
+ }finally{releaseStylesheet(url,entry);}
+}
+async function addGroups(css,base,groups,visited,progress,depth=0){
+ if(depth>12)throw Error('字体 CSS 嵌套导入层级过多');
+ for(const [family,faces] of cssFaces(css,base)){
+  if(!groups.has(family))groups.set(family,[]);
+  groups.get(family).push(...faces);
+ }
+ for(const url of imports(css,base)){
+  if(visited.has(url))continue;
+  visited.add(url);
+  if(visited.size>64)throw Error('字体 CSS 导入文件过多');
+  progress('正在读取字体样式表…');
+  const res=await get(url,CSS_LIMIT);
+  visited.add(res.url);
+  await addGroups(await res.blob.text(),res.url,groups,visited,progress,depth+1);
+ }
+}
+function directFont(result,type,name,cache){
+ const base=result.url;
+ return {id:uuid(),name:name||decodeURIComponent(new URL(base).pathname.split('/').pop()||'在线字体').replace(/\.[^.]+$/,''),type,source:cache?'在线 · 已缓存':'在线 · 按需加载',created:Date.now(),faces:[cache?{blob:result.blob}:{url:base}]};
+}
+export async function onlineFonts(input,name,cache=false,progress=()=>{}){
+ const source=input.trim();
  if(!source)throw Error('请填写字体链接或 CSS');
- if(/^https?:\/\/\S+$/i.test(source)){
-  const url=safeUrl(source);progress('正在检测字体…');
-  const result=await get(url,LIMIT);base=result.url;
-  try{const type=await format(result.blob);direct={type,blob:result.blob,url:base};}catch{if(result.blob.size>2*1024*1024)throw Error('字体格式无法识别');css=await result.blob.text();}
- }else{
-  const m=source.match(/^\s*@import\s+(?:url\(\s*(['"]?)(https?:\/\/[^'")\s]+)\1\s*\)|(['"])(https?:\/\/[^'"]+)\3)\s*;?\s*$/i);
-  if(m){const result=await get(safeUrl(m[2]||m[4]),2*1024*1024);base=result.url;css=await result.blob.text();}
-  else css=source;
- }
- if(direct){
-  const f={id:uuid(),name:name||decodeURIComponent(new URL(base).pathname.split('/').pop()||'在线字体').replace(/\.[^.]+$/,''),type:direct.type,source:cache?'在线 · 已缓存':'在线',created:Date.now(),faces:[cache?{blob:direct.blob}:{url:direct.url}]};
-  await putFont(f);return [f];
- }
- const groups=cssFaces(css,base);
- if(!groups.size)throw Error('没有找到有效的 @font-face；请提供字体直链或字体 CSS');
- const count=[...groups.values()].reduce((a,b)=>a+b.length,0);if(count>240)throw Error('字体分片过多，请缩小字重或字体范围');
- let n=0,bytes=0;const result=[],downloaded=new Map();
- for(const [family,faces] of groups){
-  for(const face of faces){
-   progress('正在处理字体 '+(++n)+' / '+count);
-   if(cache){
-    let blob=downloaded.get(face.url);if(!blob){blob=(await get(face.url,LIMIT)).blob;await format(blob);bytes+=blob.size;if(bytes>TOTAL)throw Error('此次缓存超过 150 MB');downloaded.set(face.url,blob);}
-    face.blob=blob;delete face.url;
+ let base=location.href,css=source,groups=new Map(),result=[],wanted='';
+ const isURL=/^https?:\/\/\S+$/i.test(source);
+ if(isURL){
+  const url=safeUrl(source);
+  if(!cache&&/\.css$/i.test(new URL(url).pathname)){
+   result=await stylesheetFonts(url,name,'',progress);
+  }else{
+   progress('正在检测字体…');
+   const res=await get(url,LIMIT);base=res.url;
+   let type;
+   try{type=await format(res.blob);}catch{}
+   if(type)result=[directFont(res,type,name,cache)];
+   else{
+    if(res.blob.size>CSS_LIMIT)throw Error('字体格式无法识别或 CSS 文件过大');
+    css=await res.blob.text();
+    if(!cache)result=await stylesheetFonts(base,name,'',progress);
    }
   }
-  result.push({id:uuid(),name:groups.size===1&&name?name:family,type:'CSS',source:cache?'在线 · 已缓存':'在线',created:Date.now(),faces});
+ }else{
+  // The pasted body rule only identifies the desired family. Never apply it.
+  wanted=declaredFamily(source);
+  const urls=imports(source,base);
+  if(!cache&&urls.length===1&&!cssFaces(source,base).size){
+   result=await stylesheetFonts(urls[0],name,wanted,progress);
+  }
  }
- for(const f of result)await putFont(f);return result;
+ if(!result.length){
+  await addGroups(css,base,groups,new Set(isURL?[base]:[]),progress);
+  if(wanted){
+   const key=[...groups.keys()].find(k=>k.toLowerCase()===wanted.toLowerCase());
+   if(!key)throw Error('样式表中未找到字体族 '+wanted);
+   groups=new Map([[key,groups.get(key)]]);
+  }
+  if(!groups.size)throw Error('没有找到有效的字体，请提供字体直链、@font-face 或 @import CSS');
+  const faces=[...groups.values()].flat();
+  const urls=[...new Set(faces.map(f=>f.url))];
+  if(cache){
+   const blobs=new Map();let cursor=0,bytes=0,done=0,failure=null;
+   progress('正在缓存 0 / '+urls.length+' 个分片…');
+   // Limit network concurrency and total bytes rather than the glyph shard count.
+   await Promise.all(Array.from({length:Math.min(6,urls.length)},async()=>{
+    while(!failure&&cursor<urls.length){
+     const url=urls[cursor++];
+     try{
+      const {blob}=await get(url,LIMIT);await format(blob);
+      if(failure)return;
+      bytes+=blob.size;if(bytes>TOTAL)throw Error('此次缓存超过 150 MB，请改用在线按需加载');
+      blobs.set(url,blob);progress('正在缓存 '+(++done)+' / '+urls.length+' 个分片…');
+     }catch(e){failure ||= e;}
+    }
+   }));
+   if(failure)throw failure;
+   for(const face of faces){face.blob=blobs.get(face.url);delete face.url;}
+  }
+  result=[...groups].map(([family,faces])=>({id:uuid(),name:groups.size===1&&name?name:family,type:'CSS',source:cache?'在线 · 已缓存':'在线 · 按需加载',created:Date.now(),faces}));
+ }
+ // Make multi-family imports atomic and retain the existing IndexedDB schema.
+ const d=await db();
+ await new Promise((resolve,reject)=>{
+  const t=d.transaction(STORE,'readwrite');const store=t.objectStore(STORE);
+  try{for(const f of result)store.put(f);}catch(e){t.abort();reject(e);}
+  t.oncomplete=resolve;t.onerror=()=>reject(t.error);t.onabort=()=>reject(t.error||Error('字体保存失败'));
+ });
+ return result;
 }
 const registered=new Map();
+function disposeEntry(entry){
+ for(const face of entry.faces)document.fonts.delete(face);
+ for(const url of entry.blobUrls)URL.revokeObjectURL(url);
+ if(entry.stylesheet){releaseStylesheet(entry.stylesheet.url,entry.stylesheet.ref);entry.stylesheet=null;}
+}
 export async function registerFont(f){
  if(registered.has(f.id))return registered.get(f.id).promise;
- const entry={faces:[],cancelled:false};
+ const entry={faces:[],blobUrls:[],cancelled:false,stylesheet:null};
  registered.set(f.id,entry);
  entry.promise=(async()=>{
+  if(f.stylesheetUrl){
+   const url=safeUrl(f.stylesheetUrl),ref=acquireStylesheet(url);
+   entry.stylesheet={url,ref};
+   await ref.promise;
+   return;
+  }
   for(const src of f.faces){
    if(entry.cancelled)return;
-   const data=src.blob?await src.blob.arrayBuffer():'url('+JSON.stringify(src.url)+')';
-   if(entry.cancelled)return;
+   // URL-backed faces let the browser request only the glyph ranges it needs.
+   const url=src.blob?URL.createObjectURL(src.blob):safeUrl(src.url);
+   if(src.blob)entry.blobUrls.push(url);
    const descriptors={};for(const k of ['weight','style','stretch','unicodeRange'])if(src[k])descriptors[k]=src[k];
-   const face=new FontFace(fontFamily(f.id),data,descriptors);
+   const face=new FontFace(fontFamily(f),'url('+JSON.stringify(url)+')',descriptors);
    document.fonts.add(face);entry.faces.push(face);
-   if(src.blob)await face.loaded;
+   if(src.blob&&f.faces.length===1)await face.load();
   }
- })().catch(e=>{for(const face of entry.faces)document.fonts.delete(face);if(registered.get(f.id)===entry)registered.delete(f.id);throw e;});
+ })().catch(e=>{if(!entry.cancelled){disposeEntry(entry);if(registered.get(f.id)===entry)registered.delete(f.id);}throw e;});
  return entry.promise;
 }
 export function releaseFonts(keep){
- for(const [id,entry] of registered)if(!keep.has(id)){entry.cancelled=true;for(const face of entry.faces)document.fonts.delete(face);registered.delete(id);}
+ for(const [id,entry] of registered)if(!keep.has(id)){entry.cancelled=true;disposeEntry(entry);registered.delete(id);}
 }

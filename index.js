@@ -1,4 +1,4 @@
-import {readFonts,putFont,removeFont,localFont,onlineFonts,registerFont,releaseFonts,fontFamily} from './fonts.js';
+import {readFonts,putFont,removeFont,localFont,onlineFonts,registerFont,releaseFonts,cssFamily} from './fonts.js';
 
 const zones=[
  ['body','聊天正文 / 旁白','.mes_text'],
@@ -44,7 +44,7 @@ const persist=()=>{try{localStorage.setItem(KEY,JSON.stringify(config));}catch(e
 const activeIds=()=>new Set(config.enabled?[config.global,...Object.values(config.local)].filter(id=>find(id)):[]);
 const excluded=':not(:where(svg,svg *,canvas,script,style,iframe,.fa,.fas,.far,.fab,.fal,.fad,.fa-solid,.fa-regular,.fa-brands,.fa-light,.fa-thin,[class^="fa-"],[class*=" fa-"],.material-icons,.material-symbols-outlined,.pf-preview,.pf-preview *,.pf-icon,.pf-icon *))';
 const base=':is(#purrFontSpecificityNever,body[data-purr-font-active])';
-const family=id=>find(id)?'font-family:"'+fontFamily(id)+'",sans-serif!important;':'';
+const family=id=>find(id)?'font-family:'+cssFamily(find(id))+',sans-serif!important;':'';
 function declarations(z){
  const s=config.styles[z]||{};let out='';
  const num=(v,min,max)=>v!==''&&v!=null&&Number.isFinite(Number(v))?Math.max(min,Math.min(max,Number(v))):null;
@@ -272,16 +272,37 @@ function importLocal(zip=false){
  try{i.click();}catch(e){void finish([],e);}
 }
 function importOnline(){
+ if(busy)return;
  createModal('在线导入',(p,d)=>{
-  const name=input('选填，自动识别字体名称'),source=el('textarea','pf-input');source.placeholder='字体 URL / @font-face / @import';source.rows=5;
-  const cached=el('input');cached.type='checkbox';cached.checked=true;
-  const message=el('p','pf-muted','仅提取字体资源，不执行外部 CSS；链接须允许跨域。');
-  const submit=btn('检测并导入',async()=>{if(busy)return;busy=true;submit.disabled=true;try{const added=await onlineFonts(source.value,name.value.trim(),cached.checked,s=>message.textContent=s);fonts.push(...added);d.close();refresh();info('已导入 '+added.length+' 款字体','success');}catch(e){message.textContent='导入失败：'+e.message;}finally{busy=false;submit.disabled=false;}},'pf-primary');
-  p.append(label('名称',name),label('链接或 CSS',source),label('下载并缓存（支持离线）',cached),message,submit);
+  p.classList.add('pf-online-panel');
+  const name=input('选填，自动识别字体名称'),source=el('textarea','pf-input');
+  source.placeholder='字体链接，或包含 @import / @font-face 的完整 CSS';source.rows=5;
+  let cache=false;
+  const mode=el('div','pf-mode-options');mode.setAttribute('role','group');mode.setAttribute('aria-label','加载方式');
+  const hint=el('small','pf-muted');
+  const online=btn('在线加载',()=>choose(false)),offline=btn('下载并缓存',()=>choose(true));
+  function choose(value){
+   cache=value;
+   for(const [b,on] of [[online,!cache],[offline,cache]]){b.classList.toggle('pf-primary',on);b.setAttribute('aria-pressed',String(on));}
+   hint.textContent=cache?'下载全部字体分片供离线使用（需要跨域下载权限）。':'推荐：随文字按需加载分片，不预先下载整个字体。请使用可信的字体 CSS 链接。';
+  }
+  mode.append(online,offline);choose(false);
+  const message=el('p','pf-muted pf-notice');message.setAttribute('role','status');message.setAttribute('aria-live','polite');
+  const submit=btn('检测并导入',async()=>{
+   if(busy)return;busy=true;
+   for(const control of [submit,online,offline,name,source])control.disabled=true;
+   try{
+    const added=await onlineFonts(source.value,name.value.trim(),cache,s=>message.textContent=s);
+    fonts.push(...added);if(d.open)d.close();refresh();info('已导入 '+added.length+' 款字体','success');
+   }catch(e){message.textContent='导入失败：'+e.message;info('在线字体导入失败：'+e.message,'error');}
+   finally{busy=false;for(const control of [submit,online,offline,name,source])control.disabled=false;}
+  },'pf-primary');
+  const fields=el('div','pf-online-mode');fields.append(el('span','','加载方式'),mode,hint);
+  p.append(label('名称',name),label('链接或 CSS',source),fields,message,submit);
  });
 }
 function previewFont(node,f){
- if(!previewObserver){previewObserver=new IntersectionObserver(entries=>{for(const item of entries){if(!item.isIntersecting||!item.target.isConnected)continue;const id=item.target.dataset.font;const found=find(id);if(!found)continue;previewObserver?.unobserve(item.target);previewIds.add(id);registerFont(found).then(()=>{if(item.target.isConnected)item.target.style.setProperty('font-family','"'+fontFamily(id)+'",sans-serif','important');}).catch(()=>{if(item.target.isConnected)item.target.textContent='字体加载失败 · '+found.name;});}},{root:dialog.querySelector('.pf-scroll')});}
+ if(!previewObserver){previewObserver=new IntersectionObserver(entries=>{for(const item of entries){if(!item.isIntersecting||!item.target.isConnected)continue;const id=item.target.dataset.font;const found=find(id);if(!found)continue;previewObserver?.unobserve(item.target);previewIds.add(id);registerFont(found).then(()=>{if(item.target.isConnected)item.target.style.setProperty('font-family',cssFamily(find(id))+',sans-serif','important');}).catch(()=>{if(item.target.isConnected)item.target.textContent='字体加载失败 · '+found.name;});}},{root:dialog.querySelector('.pf-scroll')});}
  node.dataset.font=f.id;previewObserver.observe(node);
 }
 let multi=false,marked=new Set();
@@ -324,13 +345,13 @@ function typography(body){
  const color=input('#RRGGBB 或留空',state.color||'');color.onchange=()=>{if(color.value&&!/^#[a-f0-9]{6}$/i.test(color.value)){info('颜色请输入 #RRGGBB','warning');return;}(config.styles[selectedZone]||={}).color=color.value;save();};
  p.append(label('文字颜色',color),label('倾斜',optionSelect([['','跟随原美化'],['normal','正常'],['italic','斜体'],['oblique','倾斜']],state.slant||'',v=>{(config.styles[selectedZone]||={}).slant=v;save();})),btn('重置本区域',()=>{delete config.local[selectedZone];delete config.styles[selectedZone];save();refresh();},'pf-danger'));
  body.append(p);
- const sample=el('div','pf-preview',config.sample);const f=find(config.local[selectedZone]||config.global);if(f){previewIds.add(f.id);registerFont(f).then(()=>sample.style.setProperty('font-family','"'+fontFamily(f.id)+'",sans-serif','important')).catch(()=>{});}
+ const sample=el('div','pf-preview',config.sample);const f=find(config.local[selectedZone]||config.global);if(f){previewIds.add(f.id);registerFont(f).then(()=>sample.style.setProperty('font-family',cssFamily(f)+',sans-serif','important')).catch(()=>{});}
  body.append(group('字体预览',sample,el('small','pf-muted','参数即时应用到实际聊天。')));
 }
 function demoStyle(node,ids){
  const id=[...ids].reverse().map(z=>config.local[z]).find(x=>find(x))||config.global;
  if(config.enabled&&find(id)){
-  previewIds.add(id);registerFont(find(id)).then(()=>{if(node.isConnected)node.style.setProperty('font-family','"'+fontFamily(id)+'",sans-serif','important');}).catch(()=>{});
+  previewIds.add(id);registerFont(find(id)).then(()=>{if(node.isConnected)node.style.setProperty('font-family',cssFamily(find(id))+',sans-serif','important');}).catch(()=>{});
  }
  if(config.enabled)for(const z of ids)for(const part of declarations(z).split(';')){const i=part.indexOf(':');if(i>0)node.style.setProperty(part.slice(0,i),part.slice(i+1).replace('!important',''),'important');}
 }
@@ -388,7 +409,7 @@ function initEntries(){
   const content=el('div','inline-drawer-content');
   const toggle=el('input');toggle.type='checkbox';toggle.id='pf-enabled';toggle.onchange=()=>{config.enabled=toggle.checked;save();};
   const state=el('p','');state.id='pf-status';const appearance=btn('',appearanceSettings,'menu_button');appearance.id='pf-appearance';
-  content.append(label('启用字体美化',toggle),state,appearance,btn('打开字体工作室',openStudio,'menu_button'),el('small','pf-muted','Purr Font · v0.1.7'));
+  content.append(label('启用字体美化',toggle),state,appearance,btn('打开字体工作室',openStudio,'menu_button'),el('small','pf-muted','Purr Font · v0.1.8'));
   drawer.append(header,content);box.append(drawer);box[liveEntry]=true;host.prepend(box);
   syncEntry();
  }
@@ -414,3 +435,4 @@ jQuery(async()=>{
  try{fonts=await readFonts();}catch(e){info('字体库读取失败：'+e.message,'error');}
  await apply();
 });
+
