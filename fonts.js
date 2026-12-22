@@ -88,20 +88,24 @@ function cssFaces(css,base){
  }
  return groups;
 }
-const styleLinks=new Map();
-function acquireStylesheet(url){
+// CSS-connected fonts belong to a specific document. A same-origin iframe must
+// attach its own source, whereas shadows share the owner document's FontFaceSet.
+const styleLinksByDocument=new WeakMap();
+function acquireStylesheet(url,doc=document){
+ let styleLinks=styleLinksByDocument.get(doc);
+ if(!styleLinks){styleLinks=new Map();styleLinksByDocument.set(doc,styleLinks);}
  const existing=styleLinks.get(url);
  if(existing){existing.refs++;return existing;}
- const link=document.createElement('link');
+ const link=doc.createElement('link');
  link.rel='stylesheet';link.href=safeUrl(url);link.referrerPolicy='no-referrer';
- const before=new Set(document.fonts);
- const entry={link,refs:1,promise:null,abort:null};
+ const before=new Set(doc.fonts);
+ const entry={link,refs:1,promise:null,abort:null,styleLinks};
  entry.promise=new Promise((resolve,reject)=>{
-  const finish=error=>{clearTimeout(timer);link.onload=null;link.onerror=null;entry.abort=null;if(error)reject(error);else resolve([...new Set([...document.fonts].filter(f=>!before.has(f)).map(f=>stripQuotes(f.family)))]);};
+  const finish=error=>{clearTimeout(timer);link.onload=null;link.onerror=null;entry.abort=null;if(error)reject(error);else resolve([...new Set([...doc.fonts].filter(f=>!before.has(f)).map(f=>stripQuotes(f.family)))]);};
   const timer=setTimeout(()=>finish(Error('字体样式表加载超时')),30000);
   entry.abort=()=>finish(Error('已取消字体样式表加载'));
-  link.onload=()=>{void document.documentElement.offsetWidth;finish();};link.onerror=()=>finish(Error('字体样式表加载失败，请检查链接或网络'));
-  document.head.append(link);
+  link.onload=()=>{void doc.documentElement.offsetWidth;finish();};link.onerror=()=>finish(Error('字体样式表加载失败，请检查链接或网络'));
+  (doc.head||doc.documentElement).append(link);
  });
  styleLinks.set(url,entry);
  return entry;
@@ -109,7 +113,7 @@ function acquireStylesheet(url){
 function releaseStylesheet(url,entry){
  if(--entry.refs>0)return;
  entry.abort?.();entry.link.remove();
- if(styleLinks.get(url)===entry)styleLinks.delete(url);
+ if(entry.styleLinks.get(url)===entry)entry.styleLinks.delete(url);
 }
 async function stylesheetFonts(url,name,wanted,progress){
  progress('正在加载在线字体样式表…');
@@ -212,36 +216,53 @@ export async function onlineFonts(input,name,cache=false,progress=()=>{}){
  });
  return result;
 }
-const registered=new Map();
+const fontsByDocument=new WeakMap();
+const sharedBlobUrls=new WeakMap();
+function acquireBlob(blob){
+ let ref=sharedBlobUrls.get(blob);
+ if(!ref){ref={blob,url:URL.createObjectURL(blob),count:0};sharedBlobUrls.set(blob,ref);}
+ ref.count++;
+ return ref;
+}
+function releaseBlob(ref){
+ if(--ref.count===0){URL.revokeObjectURL(ref.url);sharedBlobUrls.delete(ref.blob);}
+}
 function disposeEntry(entry){
- for(const face of entry.faces)document.fonts.delete(face);
- for(const url of entry.blobUrls)URL.revokeObjectURL(url);
+ for(const face of entry.faces){try{entry.doc.fonts.delete(face);}catch{}}
+ for(const ref of entry.blobRefs)releaseBlob(ref);
  if(entry.stylesheet){releaseStylesheet(entry.stylesheet.url,entry.stylesheet.ref);entry.stylesheet=null;}
 }
-export async function registerFont(f){
+export async function registerFont(f,doc=document){
+ let registered=fontsByDocument.get(doc);
+ if(!registered){registered=new Map();fontsByDocument.set(doc,registered);}
  if(registered.has(f.id))return registered.get(f.id).promise;
- const entry={faces:[],blobUrls:[],cancelled:false,stylesheet:null};
+ const entry={doc,faces:[],blobRefs:[],cancelled:false,stylesheet:null};
  registered.set(f.id,entry);
  entry.promise=(async()=>{
   if(f.stylesheetUrl){
-   const url=safeUrl(f.stylesheetUrl),ref=acquireStylesheet(url);
+   const url=safeUrl(f.stylesheetUrl),ref=acquireStylesheet(url,doc);
    entry.stylesheet={url,ref};
    await ref.promise;
    return;
   }
+  const Face=doc.defaultView?.FontFace||globalThis.FontFace;
   for(const src of f.faces){
    if(entry.cancelled)return;
    // URL-backed faces let the browser request only the glyph ranges it needs.
-   const url=src.blob?URL.createObjectURL(src.blob):safeUrl(src.url);
-   if(src.blob)entry.blobUrls.push(url);
+   const ref=src.blob?acquireBlob(src.blob):null;
+   if(ref)entry.blobRefs.push(ref);
+   const url=ref?ref.url:safeUrl(src.url);
    const descriptors={};for(const k of ['weight','style','stretch','unicodeRange'])if(src[k])descriptors[k]=src[k];
-   const face=new FontFace(fontFamily(f),'url('+JSON.stringify(url)+')',descriptors);
-   document.fonts.add(face);entry.faces.push(face);
-   if(src.blob&&f.faces.length===1)await face.load();
+   const face=new Face(fontFamily(f),'url('+JSON.stringify(url)+')',descriptors);
+   doc.fonts.add(face);entry.faces.push(face);
+   if(doc===document&&src.blob&&f.faces.length===1)await face.load();
   }
  })().catch(e=>{if(!entry.cancelled){disposeEntry(entry);if(registered.get(f.id)===entry)registered.delete(f.id);}throw e;});
  return entry.promise;
 }
-export function releaseFonts(keep){
+export function releaseFonts(keep,doc=document){
+ const registered=fontsByDocument.get(doc);
+ if(!registered)return;
  for(const [id,entry] of registered)if(!keep.has(id)){entry.cancelled=true;disposeEntry(entry);registered.delete(id);}
+ if(!registered.size)fontsByDocument.delete(doc);
 }

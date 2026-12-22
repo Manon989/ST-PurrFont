@@ -42,3 +42,22 @@ const [raw]=await m.onlineFonts(css,'raw');assert.equal(raw.faces.length,301);
 const [nestedResult]=await m.onlineFonts('@import url("'+nested+'");body{font-family:KingHwaOldSong,sans-serif;}','nested',true);assert.equal(nestedResult.faces.length,301);
 const old={id:'old-1',name:'legacy',faces:[{blob:new Blob([new Uint8Array([119,79,70,50])])}]};assert.equal(m.cssFamily(old),'"PurrFont_old1"');await m.registerFont(old);assert.equal(faces.size,1);m.releaseFonts(new Set());
 console.log('PASS: snippet, direct CSS URL, optional semicolon, no eager download, shared stylesheet, family mismatch, 301-fragment caching (6 max concurrency), descriptor preservation, inline CSS, nested imports, legacy font registration, cleanup, stored font records:',(await m.readFonts()).length);
+const childFaces=new Set(),childLinks=new Set();
+const childDoc={
+ fonts:childFaces,defaultView:{FontFace:globalThis.FontFace},documentElement:{offsetWidth:100},
+ createElement(){return {added:[],remove(){childLinks.delete(this);for(const f of this.added)childFaces.delete(f);}};},
+ head:{append(link){childLinks.add(link);queueMicrotask(()=>{
+  if(!childLinks.has(link))return;
+  link.added=[{family:'"KingHwaOldSong"'}];childFaces.add(link.added[0]);link.onload?.();
+ });}}
+};
+await m.registerFont(online);await m.registerFont(online,childDoc);
+assert.equal(activeLinks.size,1);assert.equal(childLinks.size,1);
+m.releaseFonts(new Set(),childDoc);assert.equal(childLinks.size,0);assert.equal(activeLinks.size,1);
+m.releaseFonts(new Set());
+const shared={id:'shared-font',faces:[{blob:new Blob([new Uint8Array([119,79,70,50])])}]};
+await m.registerFont(shared);await m.registerFont(shared,childDoc);
+assert.equal([...faces][0].src,[...childFaces][0].src);
+m.releaseFonts(new Set());assert.equal(faces.size,0);assert.equal(childFaces.size,1);
+m.releaseFonts(new Set(),childDoc);assert.equal(childFaces.size,0);
+console.log('PASS: same-origin document font isolation, independent online stylesheets, shared blob URL ownership and cleanup.');

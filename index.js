@@ -1,4 +1,5 @@
 import {readFonts,putFont,removeFont,localFont,onlineFonts,registerFont,releaseFonts,cssFamily} from './fonts.js';
+import {createTypographyRenderer,fontStack} from './rendering.js';
 
 const zones=[
  ['body','聊天正文 / 旁白','.mes_text'],
@@ -30,11 +31,10 @@ const zones=[
  ['buttons','按钮与选项','button,select,option,.menu_button']
 ];
 const KEY='purrFont.settings.v1';
-let config={appearance:'follow',enabled:true,global:'',local:{},styles:{},schemes:[],sample:'初雪那天，我们见面吧。 Aa 123'};
+let config={appearance:'follow',enabled:true,extendedCoverage:true,regexFirst:false,global:'',local:{},styles:{},schemes:[],sample:'初雪那天，我们见面吧。 Aa 123'};
 try{const v=JSON.parse(localStorage.getItem(KEY)||'null');if(v&&typeof v==='object')config={...config,...v,local:v.local||{},styles:v.styles||{},schemes:Array.isArray(v.schemes)?v.schemes:[]};}catch{}
 let fonts=[],dialog=null,tab='library',query='',sort='new',selectedZone='body',notice='',busy=false,previewObserver=null,previewIds=new Set();
-const style=document.createElement('style');style.id='purr-font-generated';
-document.head.append(style);
+const renderer=createTypographyRenderer(document,{register:registerFont,release:releaseFonts});
 const find=id=>fonts.find(f=>f.id===id);
 const safeName=f=>f?.name||'跟随全局 / 原美化';
 const fontName=id=>safeName(find(id));
@@ -42,9 +42,6 @@ const globalName=()=>find(config.global)?.name||'跟随原美化';
 const info=(message,kind='info')=>{notice=String(message);if(dialog)updateNotice();globalThis.toastr?.[kind]?.(String(message));};
 const persist=()=>{try{localStorage.setItem(KEY,JSON.stringify(config));}catch(e){info('设置保存失败：'+e.message,'error');}};
 const activeIds=()=>new Set(config.enabled?[config.global,...Object.values(config.local)].filter(id=>find(id)):[]);
-const excluded=':not(:where(svg,svg *,canvas,script,style,iframe,.fa,.fas,.far,.fab,.fal,.fad,.fa-solid,.fa-regular,.fa-brands,.fa-light,.fa-thin,[class^="fa-"],[class*=" fa-"],.material-icons,.material-symbols-outlined,.pf-preview,.pf-preview *,.pf-icon,.pf-icon *))';
-const base=':is(#purrFontSpecificityNever,body[data-purr-font-active])';
-const family=id=>find(id)?'font-family:'+cssFamily(find(id))+',sans-serif!important;':'';
 function declarations(z){
  const s=config.styles[z]||{};let out='';
  const num=(v,min,max)=>v!==''&&v!=null&&Number.isFinite(Number(v))?Math.max(min,Math.min(max,Number(v))):null;
@@ -59,23 +56,23 @@ let applying=0;
 async function apply(){
  const revision=++applying;const ids=activeIds();const keep=new Set([...ids,...previewIds]);
  releaseFonts(keep);
+ if(!config.enabled){
+  renderer.clear();document.body.removeAttribute('data-purr-font-active');syncEntry();return;
+ }
  const good=new Set();
  await Promise.all([...ids].map(async id=>{try{await registerFont(find(id));good.add(id);}catch(e){console.warn('[Purr Font] font failed',id,e);}}));
  if(revision!==applying)return;
- if(!config.enabled){document.body.removeAttribute('data-purr-font-active');style.textContent='';syncEntry();return;}
+ const fields=zones.map(([id,label,selector])=>({id,selector,font:config.local[id]||'',style:declarations(id)}));
+ const active=new Map([...good].map(id=>[id,find(id)]).filter(([,f])=>f));
+ if(!active.size&&!fields.some(z=>z.style)){
+  renderer.clear();document.body.removeAttribute('data-purr-font-active');syncEntry();return;
+ }
  document.body.setAttribute('data-purr-font-active','');
- const css=[];
- if(good.has(config.global))css.push(base+' '+excluded+'{'+family(config.global)+'}');
- zones.forEach(([id,label,sel],i)=>{
-  const local=good.has(config.local[id])?family(config.local[id]):'';
-  const typography=declarations(id);
-  if(local||typography){
-   const anchor=base+base;
-   if(local)css.push(anchor+' :is('+sel+',:is('+sel+') *)'+excluded+'{'+local+'}');
-   if(typography)css.push(anchor+' :is('+sel+')'+excluded+'{'+typography+'}');
-  }
+ renderer.update({
+  extended:config.extendedCoverage!==false,regexFirst:config.regexFirst===true,
+  global:config.global,zones:fields,available:new Set(active.keys()),fonts:active,
+  fontStacks:new Map([...active].map(([id,f])=>[id,fontStack(cssFamily(f))]))
  });
- style.textContent=css.join('\n');
  syncEntry();
 }
 function save(){persist();void apply();}
@@ -119,6 +116,23 @@ function appearanceSettings(){
    b.append(sample,text,el('span','pf-theme-check'));choices.append(b);
   }
   panel.append(choices,btn('完成',()=>d.close(),'pf-primary'));update();
+ });
+}
+
+function renderingSettings(){
+ createModal('渲染设置',(p,d)=>{
+  const extended=el('input');extended.type='checkbox';extended.checked=config.extendedCoverage!==false;
+  const regex=el('input');regex.type='checkbox';regex.checked=config.regexFirst===true;
+  extended.onchange=()=>{config.extendedCoverage=extended.checked;save();};
+  regex.onchange=()=>{config.regexFirst=regex.checked;save();};
+  p.append(
+   label('扩展字体覆盖',extended),
+   el('small','pf-muted','同时覆盖主页面、可访问的 iframe 和开放式组件。关闭后仅作用于主页面。'),
+   label('正则字体优先',regex),
+   el('small','pf-muted','让消息内部的状态栏、卡片和正则自带字体优先；普通正文继承设置的字体。你单独指定的引用、粗体等局部区域仍优先。'),
+   btn('完成',()=>d.close(),'pf-primary')
+  );
+  d.addEventListener('close',refresh);
  });
 }
 
@@ -302,7 +316,7 @@ function importOnline(){
  });
 }
 function previewFont(node,f){
- if(!previewObserver){previewObserver=new IntersectionObserver(entries=>{for(const item of entries){if(!item.isIntersecting||!item.target.isConnected)continue;const id=item.target.dataset.font;const found=find(id);if(!found)continue;previewObserver?.unobserve(item.target);previewIds.add(id);registerFont(found).then(()=>{if(item.target.isConnected)item.target.style.setProperty('font-family',cssFamily(find(id))+',sans-serif','important');}).catch(()=>{if(item.target.isConnected)item.target.textContent='字体加载失败 · '+found.name;});}},{root:dialog.querySelector('.pf-scroll')});}
+ if(!previewObserver){previewObserver=new IntersectionObserver(entries=>{for(const item of entries){if(!item.isIntersecting||!item.target.isConnected)continue;const id=item.target.dataset.font;const found=find(id);if(!found)continue;previewObserver?.unobserve(item.target);previewIds.add(id);registerFont(found).then(()=>{if(item.target.isConnected)item.target.style.setProperty('font-family',fontStack(cssFamily(find(id))),'important');}).catch(()=>{if(item.target.isConnected)item.target.textContent='字体加载失败 · '+found.name;});}},{root:dialog.querySelector('.pf-scroll')});}
  node.dataset.font=f.id;previewObserver.observe(node);
 }
 let multi=false,marked=new Set();
@@ -313,6 +327,7 @@ function library(body){
  const multiBtn=btn(multi?'退出多选':'多选',()=>{multi=!multi;marked.clear();refresh();},'pf-link');
  const controls=row(btn('本地导入',()=>importLocal(false)),btn('ZIP 导入',()=>importLocal(true)),btn('在线导入',()=>{localPicker?.cancel?.();importOnline();}));controls.classList.add('pf-imports');
  const globalRow=row(el('span','pf-muted','全局字体'),el('strong','',globalName()));globalRow.classList.add('pf-global-summary');
+ globalRow.append(btn('渲染设置',renderingSettings,'pf-link'));
  if(find(config.global))globalRow.append(btn('停用',()=>{config.global='';save();refresh();},'pf-link'));
  body.append(globalRow,controls,search,row(sorter,multiBtn));
  if(multi)body.append(row(btn('全选搜索结果',()=>{for(const f of filtered())marked.add(f.id);drawList();}),btn('删除所选',async()=>{if(!marked.size||!await ask('永久删除选中的 '+marked.size+' 款字体？'))return;for(const id of [...marked]){try{await removeFont(id);fonts=fonts.filter(f=>f.id!==id);if(config.global===id)config.global='';for(const z in config.local)if(config.local[z]===id)delete config.local[z];marked.delete(id);}catch(e){info(e.message,'error');}}save();refresh();},'pf-danger')));
@@ -345,13 +360,13 @@ function typography(body){
  const color=input('#RRGGBB 或留空',state.color||'');color.onchange=()=>{if(color.value&&!/^#[a-f0-9]{6}$/i.test(color.value)){info('颜色请输入 #RRGGBB','warning');return;}(config.styles[selectedZone]||={}).color=color.value;save();};
  p.append(label('文字颜色',color),label('倾斜',optionSelect([['','跟随原美化'],['normal','正常'],['italic','斜体'],['oblique','倾斜']],state.slant||'',v=>{(config.styles[selectedZone]||={}).slant=v;save();})),btn('重置本区域',()=>{delete config.local[selectedZone];delete config.styles[selectedZone];save();refresh();},'pf-danger'));
  body.append(p);
- const sample=el('div','pf-preview',config.sample);const f=find(config.local[selectedZone]||config.global);if(f){previewIds.add(f.id);registerFont(f).then(()=>sample.style.setProperty('font-family',cssFamily(f)+',sans-serif','important')).catch(()=>{});}
+ const sample=el('div','pf-preview',config.sample);const f=find(config.local[selectedZone]||config.global);if(f){previewIds.add(f.id);registerFont(f).then(()=>sample.style.setProperty('font-family',fontStack(cssFamily(f)),'important')).catch(()=>{});}
  body.append(group('字体预览',sample,el('small','pf-muted','参数即时应用到实际聊天。')));
 }
 function demoStyle(node,ids){
  const id=[...ids].reverse().map(z=>config.local[z]).find(x=>find(x))||config.global;
  if(config.enabled&&find(id)){
-  previewIds.add(id);registerFont(find(id)).then(()=>{if(node.isConnected)node.style.setProperty('font-family',cssFamily(find(id))+',sans-serif','important');}).catch(()=>{});
+  previewIds.add(id);registerFont(find(id)).then(()=>{if(node.isConnected)node.style.setProperty('font-family',fontStack(cssFamily(find(id))),'important');}).catch(()=>{});
  }
  if(config.enabled)for(const z of ids)for(const part of declarations(z).split(';')){const i=part.indexOf(':');if(i>0)node.style.setProperty(part.slice(0,i),part.slice(i+1).replace('!important',''),'important');}
 }
@@ -371,8 +386,8 @@ function fullPreview(body){
  body.append(label('预览文字',sample),preview,el('small','pf-muted','预览展示已设置的字体及模块属性；原美化的布局仍以实际聊天为准。'));
 }
 function schemes(body){
- body.append(btn('保存当前搭配',()=>createModal('保存搭配',(p,d)=>{const i=input('方案名称');p.append(i,btn('保存',()=>{if(!i.value.trim())return;config.schemes.push({name:i.value.trim(),global:config.global,local:{...config.local},styles:JSON.parse(JSON.stringify(config.styles))});persist();d.close();refresh();},'pf-primary'));}),'pf-primary'));
- for(const [idx,s] of config.schemes.entries())body.append(group('',row(el('strong','',s.name),btn('应用',()=>{config.global=find(s.global)?s.global:'';config.local=Object.fromEntries(Object.entries(s.local||{}).filter(([,id])=>find(id)));config.styles=JSON.parse(JSON.stringify(s.styles||{}));save();refresh();},'pf-primary'),btn('删除',async()=>{if(await ask('删除此搭配方案？')){config.schemes.splice(idx,1);persist();refresh();}},'pf-danger'))));
+ body.append(btn('保存当前搭配',()=>createModal('保存搭配',(p,d)=>{const i=input('方案名称');p.append(i,btn('保存',()=>{if(!i.value.trim())return;config.schemes.push({name:i.value.trim(),global:config.global,local:{...config.local},styles:JSON.parse(JSON.stringify(config.styles)),extendedCoverage:config.extendedCoverage!==false,regexFirst:config.regexFirst===true});persist();d.close();refresh();},'pf-primary'));}),'pf-primary'));
+ for(const [idx,s] of config.schemes.entries())body.append(group('',row(el('strong','',s.name),btn('应用',()=>{config.global=find(s.global)?s.global:'';config.local=Object.fromEntries(Object.entries(s.local||{}).filter(([,id])=>find(id)));config.styles=JSON.parse(JSON.stringify(s.styles||{}));if(typeof s.extendedCoverage==='boolean')config.extendedCoverage=s.extendedCoverage;if(typeof s.regexFirst==='boolean')config.regexFirst=s.regexFirst;save();refresh();},'pf-primary'),btn('删除',async()=>{if(await ask('删除此搭配方案？')){config.schemes.splice(idx,1);persist();refresh();}},'pf-danger'))));
  if(!config.schemes.length)body.append(el('p','pf-empty','还没有保存的搭配。'));
 }
 function render(){
@@ -409,7 +424,7 @@ function initEntries(){
   const content=el('div','inline-drawer-content');
   const toggle=el('input');toggle.type='checkbox';toggle.id='pf-enabled';toggle.onchange=()=>{config.enabled=toggle.checked;save();};
   const state=el('p','');state.id='pf-status';const appearance=btn('',appearanceSettings,'menu_button');appearance.id='pf-appearance';
-  content.append(label('启用字体美化',toggle),state,appearance,btn('打开字体工作室',openStudio,'menu_button'),el('small','pf-muted','Purr Font · v0.1.8'));
+  content.append(label('启用字体美化',toggle),state,appearance,btn('渲染设置',renderingSettings,'menu_button'),btn('打开字体工作室',openStudio,'menu_button'),el('small','pf-muted','Purr Font · v0.1.9'));
   drawer.append(header,content);box.append(drawer);box[liveEntry]=true;host.prepend(box);
   syncEntry();
  }
@@ -426,7 +441,7 @@ jQuery(async()=>{
  const ctx=globalThis.SillyTavern?.getContext?.();
  const events=ctx?.eventTypes||{};
  for(const key of ['APP_READY','CHAT_CHANGED','MESSAGE_RECEIVED','CHARACTER_MESSAGE_RENDERED','USER_MESSAGE_RENDERED']){
-  if(events[key])ctx.eventSource?.on(events[key],ensureEntries);
+  if(events[key])ctx.eventSource?.on(events[key],()=>{ensureEntries();if(key==='APP_READY'||key==='CHAT_CHANGED')renderer.rescan();});
  }
  if(!document.querySelector('#pf-settings')||!document.querySelector('#pf-menu')){
   const observer=new MutationObserver(()=>{ensureEntries();if(document.querySelector('#pf-settings')&&document.querySelector('#pf-menu'))observer.disconnect();});
